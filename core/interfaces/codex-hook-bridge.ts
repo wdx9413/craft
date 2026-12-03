@@ -39,7 +39,7 @@ import { bindEvolutionProjectArgs, evolutionHostTurnSource, expireEvolutionProje
 import { extractDurableStatements } from "../domains/durable-statements.ts";
 import { CodexHostTraceCapture, isCodexHostTraceToolEvent } from "./codex-host-trace-capture.ts";
 import { recallInteractionCandidates } from "../interaction-candidate-recall.ts";
-import { enqueueToolTraceRetry, hasPendingToolTraceRetry, processExactToolTraceRetry } from "./codex-tool-trace-retry.ts";
+import { enqueueToolTraceRetry, hasPendingToolTraceRetry, processExactToolTraceRetry, processToolTraceRetryBatch, retireInactiveToolRetries, toolTraceRetryQueueStats } from "./codex-tool-trace-retry.ts";
 import { CodexExperienceProcedureUsageCapture } from "./codex-experience-procedure-usage.ts";
 export { extractDurableStatements } from "../domains/durable-statements.ts";
 export { HookSignalSanitizer } from "./codex-hook-signal-sanitizer.ts";
@@ -959,6 +959,16 @@ export class CodexHookBridge {
     let queued: JsonObject | null = null;
     if (traceObserved && projectScope && typeof input.session_id === "string" && /^[A-Za-z0-9._:-]{1,128}$/u.test(input.session_id)
       && typeof input.turn_id === "string" && /^[A-Za-z0-9._:-]{1,128}$/u.test(input.turn_id)) {
+      // Retry old, due events before taking another queue slot. Replayed events
+      // contain no Host result, so captureTool records them as unknown.
+      try {
+        const queue = toolTraceRetryQueueStats(this.service.store.paths.root, projectScope.id);
+        if (Number(queue.due) > 0) {
+          retireInactiveToolRetries(this.service.store.paths.root, projectScope.id);
+          processToolTraceRetryBatch(this.service.store.paths.root, projectScope.id,
+            event => this.traceCapture.captureTool(event as HookInput, projectScope, true), 16);
+        }
+      } catch { /* Backlog maintenance must not hide the current capture result. */ }
       try { queued = enqueueToolTraceRetry(this.service.store.paths.root, projectScope.id, input) as JsonObject; }
       catch { return { systemMessage: "Craft Context 存储繁忙，本次工具轨迹未能记录或排队。", trace_capture: { status: "queue_unavailable" } }; }
       if (queued.status === "trace_terminal") return { trace_capture: { status: "rejected", reason_code: "trace_terminal" } };

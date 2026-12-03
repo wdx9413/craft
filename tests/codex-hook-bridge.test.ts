@@ -610,6 +610,32 @@ test("PostToolUse queues a busy Trace without warning and propagates other error
   }
 });
 
+test("PostToolUse drains a bounded backlog before enqueueing the current Trace", async () => {
+  const f = await fixture();
+  const prior = process.env.CRAFT_HOOK_MODE;
+  try {
+    process.env.CRAFT_HOOK_MODE = "1";
+    const scope = codexProjectScope(f.root)!;
+    const { enqueueToolTraceRetry, hasPendingToolTraceRetry } = await import("../core/interfaces/codex-tool-trace-retry.ts");
+    for (const tool_use_id of ["old-one", "old-two"]) {
+      assert.equal(enqueueToolTraceRetry(f.store.paths.root, scope.id, {
+        session_host: "codex", hook_event_name: "PostToolUse", session_id: "old-session", turn_id: "old-turn", tool_use_id, tool_name: "Edit",
+      }, 4, 0).status, "queued");
+    }
+    const bridge = new CodexHookBridge(f.service);
+    const input = { cwd: f.root, session_host: "codex", session_id: "current-session", turn_id: "current-turn", hook_event_name: "PostToolUse", tool_name: "Edit", tool_use_id: "current-call" };
+    const output = await bridge.handle("context", input);
+    assert.equal((output.trace_capture as JsonObject).status, "captured");
+    assert.equal(hasPendingToolTraceRetry(f.store.paths.root, scope.id, "old-session", "old-turn"), false);
+    const replayed = f.store.list("trace_event", 10, event => event.session_id === undefined && event.event_kind === "host.tool.completed");
+    assert.equal(replayed.length, 3);
+    assert.equal(replayed.filter(event => event.status === "unknown").length, 3);
+  } finally {
+    if (prior === undefined) delete process.env.CRAFT_HOOK_MODE; else process.env.CRAFT_HOOK_MODE = prior;
+    await dispose(f);
+  }
+});
+
 test("PostToolUse keeps the durable retry when consumer diagnostics fail", async t => {
   const f = await fixture();
   const prior = process.env.CRAFT_HOOK_MODE;

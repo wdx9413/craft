@@ -6,7 +6,7 @@
       "surface": "component-context-agent",
       "hook_member": "context",
       "category": "Developer Tools",
-      "version": "0.22.8"
+      "version": "0.22.10"
     },
     {
       "name": "craft-datasec",

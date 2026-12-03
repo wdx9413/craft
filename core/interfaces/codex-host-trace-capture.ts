@@ -307,7 +307,7 @@ export class CodexHostTraceCapture {
     // instead of treating caller-supplied references as Host evidence.
     const inputRefs = [eventRef];
     const traceStore = this.traceStore();
-    const existingEvent = traceStore.find("trace_event", eventRef);
+    const existingEvent = traceStore.findTraceChild("trace_event", eventRef, identity.traceId);
     if (existingEvent) {
       const expected = { traceId: identity.traceId, eventKind, operationId: tool.operation_id, status: result.status,
         inputRefs, source: "codex", trust: "observed", actionContract };
@@ -480,7 +480,7 @@ export class CodexHostTraceCapture {
     const eventRef = `codex_host_terminal_${digest({ trace_id: identity.traceId, event_kind: eventKind,
       observation_id: accepted ? observation!.id : null })}`;
     const status = accepted ? outcome! : "unknown";
-    const existing = traceStore.find("trace_event", eventRef);
+    const existing = traceStore.findTraceChild("trace_event", eventRef, identity.traceId);
     if (existing) {
       const expected = { traceId: identity.traceId, eventKind, operationId: "codex_task_terminal_verification", status,
         inputRefs: [eventRef], source: accepted ? "experience" : "codex", trust: accepted ? "verified" : "observed" };

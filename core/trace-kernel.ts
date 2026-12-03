@@ -20,6 +20,17 @@ const TERMINAL = new Set<TraceStatus>(["completed", "failed", "cancelled", "bloc
 const TRUST = new Set<TraceTrust>(["observed", "verified", "human", "untrusted"]);
 const SIGNALS = new Set(["accepted", "rejected", "corrected", "retried", "stopped", "handoff", "rated"]);
 
+function findTraceById(store: CraftStore, traceId: string): JsonObject | null {
+  // Trace IDs already identify their shard. Avoid CraftStore.find's project
+  // scan here: an unrelated project in lifecycle review must not block Trace writes.
+  const find = store.findTraceChild as unknown as (kind: string, id: string, ownerTraceId: string) => JsonObject | null;
+  return find.call(store, "trace", traceId, traceId);
+}
+
+function findTraceChildById(store: CraftStore, kind: "trace_event" | "trace_feedback", id: string, traceId: string): JsonObject | null {
+  return store.findTraceChild(kind, id, traceId);
+}
+
 function withFeedbackIdLock<T>(runtimeDir: string, feedbackId: string, operation: () => T): T {
   const directory = join(runtimeDir, "trace-feedback-locks");
   mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -96,13 +107,13 @@ export class TraceKernel {
     if (args.session_id !== undefined) identity.session_id = text(args.session_id, "session_id");
     if (args.turn_id !== undefined) identity.turn_id = text(args.turn_id, "turn_id");
     const identityDigest = stableDigest(identity), metadataDigest = stableDigest(safeData(args.metadata, "metadata"));
-    const prior = this.store.find("trace", traceId);
+    const prior = findTraceById(this.store, traceId);
     if (prior && prior.identity_digest !== identityDigest) throw new Error("Trace idempotency conflict");
     if (args.project_scope_id !== undefined || args.project_root !== undefined) {
       this.store.bindProjectTrace(traceId, text(args.project_scope_id, "project_scope_id"), args.project_root === undefined ? undefined : text(args.project_root, "project_root"));
     }
     return this.store.traceTransaction(traceId, () => {
-      const existing = this.store.find("trace", traceId);
+      const existing = findTraceById(this.store, traceId);
       if (existing) {
         if (existing.identity_digest !== identityDigest) throw new Error("Trace idempotency conflict");
         return { trace: existing, idempotent: true };
@@ -118,7 +129,7 @@ export class TraceKernel {
       if (TERMINAL.has(String(trace.status) as TraceStatus)) throw new Error("Cannot append to a terminal Trace");
       const eventKind = text(args.event_kind ?? args.event_type, "event_kind");
       const requestedEventId = args.event_id === undefined ? null : String(args.event_id);
-      const existingRequested = requestedEventId === null ? null : this.store.find("trace_event", requestedEventId);
+      const existingRequested = requestedEventId === null ? null : findTraceChildById(this.store, "trace_event", requestedEventId, traceId);
       const sequence = existingRequested ? Number(existingRequested.sequence) : args.sequence === undefined ? Number(trace.next_sequence) + 1 : Number(args.sequence);
       if (!Number.isInteger(sequence) || (!existingRequested && sequence !== Number(trace.next_sequence) + 1)) throw new Error("Trace event sequence must be the next contiguous integer");
       const trust = String(args.trust ?? (args.source === "human" ? "human" : "untrusted")) as TraceTrust;
@@ -127,7 +138,7 @@ export class TraceKernel {
       const data = safeData(args.data, "data");
       const identity = { trace_id: traceId, sequence, event_kind: eventKind, actor: String(args.actor ?? "system"), source: String(args.source ?? "craft"), trust, span_id: optional(args.span_id) ?? `${traceId}:span:${sequence}`, parent_span_id: optional(args.parent_span_id), operation_id: optional(args.operation_id), action_contract: args.action_contract === undefined ? null : safeData(args.action_contract, "action_contract"), state_before: args.state_before === undefined ? null : safeData(args.state_before, "state_before"), state_after: args.state_after === undefined ? null : safeData(args.state_after, "state_after"), input_refs: strings(args.input_refs, "input_refs"), output_refs: strings(args.output_refs, "output_refs"), capability_revision: optional(args.capability_revision), policy_revision: optional(args.policy_revision), model_fingerprint: optional(args.model_fingerprint), environment_fingerprint: optional(args.environment_fingerprint), workspace_before: optional(args.workspace_before), workspace_after: optional(args.workspace_after), usage: args.usage === undefined ? null : safeData(args.usage, "usage"), cost_usd: number(args.cost_usd, "cost_usd"), duration_ms: number(args.duration_ms, "duration_ms"), error_class: optional(args.error_class), status: optional(args.status), summary: optional(args.summary), data_digest: stableDigest(data), content_stored: false };
       const eventDigest = stableDigest(identity);
-      const existing = existingRequested ?? this.store.find("trace_event", eventId);
+      const existing = existingRequested ?? findTraceChildById(this.store, "trace_event", eventId, traceId);
       if (existing) {
         if (existing.event_digest !== eventDigest) throw new Error("Trace event idempotency conflict");
         return { event: existing, trace, idempotent: true };
@@ -149,7 +160,7 @@ export class TraceKernel {
     const summary = text(args.summary, "summary"); const feedbackId = String(args.feedback_id ?? `feedback_${traceId}_${stableDigest({ signal, summary }).slice(-16)}`);
     return withFeedbackIdLock(this.store.paths.runtimeDir, feedbackId, () => this.store.traceTransaction(traceId, () => {
       this.store.get("trace", traceId);
-      const existing = this.store.find("trace_feedback", feedbackId);
+      const existing = findTraceChildById(this.store, "trace_feedback", feedbackId, traceId);
       if (existing) {
         if (existing.trace_id !== traceId || existing.signal !== signal || existing.summary !== summary
           || args.value !== undefined && stableDigest(safeData(args.value, "value")) !== stableDigest(existing.value)

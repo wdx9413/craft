@@ -10,6 +10,7 @@ const SAFE = /^[A-Za-z0-9._:-]{1,128}$/u;
 const PROJECT = /^project:[a-f0-9]{64}$/u;
 const CAPACITY = 1024;
 const ENQUEUE_BUSY_TIMEOUT_MS = 50;
+const BATCH_LEASE_MS = 5_000;
 
 function checkpoint(db: DatabaseSync): boolean {
   try { return Number(db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get()?.busy ?? 1) === 0; }
@@ -52,6 +53,9 @@ function open(root: string, scope: string, create: boolean, busyMs = 50): Databa
     }
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='closed_turn'").get()) {
       db.exec("CREATE TABLE IF NOT EXISTS closed_turn(session_id TEXT NOT NULL, turn_id TEXT NOT NULL, closed_at INTEGER NOT NULL, PRIMARY KEY(session_id,turn_id))");
+    }
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='retry_batch_lock'").get()) {
+      db.exec("CREATE TABLE IF NOT EXISTS retry_batch_lock(id INTEGER PRIMARY KEY CHECK(id=1), token TEXT NOT NULL, host_pid INTEGER NOT NULL, expires_at INTEGER NOT NULL)");
     }
     return db;
   } catch (error) { db.close(); throw error; }
@@ -107,6 +111,17 @@ export function withStopIntent(root: string, scope: string, id: string, operatio
 function isProcessAlive(pid: number): boolean {
   if (pid <= 0) return false;
   try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
+}
+
+function isStorageBusy(error: unknown): boolean {
+  if (operationErrorCode(error) === "STORAGE_BUSY") return true;
+  let current = error;
+  for (let depth = 0; depth < 4 && current && typeof current === "object"; depth++) {
+    const candidate = current as { errcode?: unknown; code?: unknown; cause?: unknown };
+    if (candidate.errcode === 5 || candidate.errcode === 6 || candidate.code === "SQLITE_BUSY" || candidate.code === "SQLITE_LOCKED") return true;
+    current = candidate.cause;
+  }
+  return false;
 }
 
 export function retireInactiveToolRetries(root: string, scope: string, now = Date.now()): Event {
@@ -238,7 +253,7 @@ function processRetry(root: string, scope: string, capture: Capture, exactId?: s
     let hasUnexpectedError = false;
     try { result = capture(safeEvent); }
     catch (error) {
-      if (exactId && operationErrorCode(error) !== "STORAGE_BUSY") { unexpectedError = error; hasUnexpectedError = true; }
+      if (exactId && !isStorageBusy(error)) { unexpectedError = error; hasUnexpectedError = true; }
       result = { status: "waiting", reason_code: "capture_unavailable" };
     }
     db.exec("BEGIN IMMEDIATE");
@@ -276,6 +291,62 @@ function processRetry(root: string, scope: string, capture: Capture, exactId?: s
 
 export function processToolTraceRetry(root: string, scope: string, capture: Capture): Event {
   return processRetry(root, scope, capture);
+}
+
+/** Consume a bounded batch of due retries without exposing queued event contents. */
+export function processToolTraceRetryBatch(root: string, scope: string, capture: Capture, limit = 4): Event {
+  const boundedLimit = Number.isSafeInteger(limit) ? Math.max(0, Math.min(16, limit)) : 4;
+  if (!boundedLimit) return { status: "idle", processed: 0 };
+  const token = randomUUID();
+  const lock = open(root, scope, true);
+  if (!lock) return { status: "idle", processed: 0 };
+  try {
+    lock.exec("BEGIN IMMEDIATE");
+    const prior = lock.prepare("SELECT token,host_pid,expires_at FROM retry_batch_lock WHERE id=1").get() as { token: string; host_pid: number; expires_at: number } | undefined;
+    if (prior && prior.expires_at > Date.now() && isProcessAlive(prior.host_pid)) {
+      lock.exec("COMMIT");
+      return { status: "busy", processed: 0 };
+    }
+    lock.prepare("INSERT INTO retry_batch_lock(id,token,host_pid,expires_at) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET token=excluded.token,host_pid=excluded.host_pid,expires_at=excluded.expires_at")
+      .run(token, process.pid, Date.now() + BATCH_LEASE_MS);
+    lock.exec("COMMIT");
+  } catch (error) {
+    try { lock.exec("ROLLBACK"); } catch {}
+    throw error;
+  } finally { lock.close(); }
+  let processed = 0;
+  try {
+    for (let i = 0; i < boundedLimit; i++) {
+      const lease = open(root, scope, false);
+      if (!lease) break;
+      let owned = false;
+      try {
+        lease.exec("BEGIN IMMEDIATE");
+        const changed = lease.prepare("UPDATE retry_batch_lock SET expires_at=? WHERE id=1 AND token=? AND host_pid=?")
+          .run(Date.now() + BATCH_LEASE_MS, token, process.pid).changes;
+        owned = Number(changed) === 1;
+        lease.exec("COMMIT");
+      } catch (error) {
+        try { lease.exec("ROLLBACK"); } catch {}
+        throw error;
+      } finally { lease.close(); }
+      if (!owned) break;
+      const result = processRetry(root, scope, capture);
+      if (result.status === "idle") break;
+      processed++;
+    }
+  } finally {
+    const release = open(root, scope, false);
+    if (release) {
+      try {
+        release.exec("BEGIN IMMEDIATE");
+        release.prepare("DELETE FROM retry_batch_lock WHERE id=1 AND token=? AND host_pid=?").run(token, process.pid);
+        release.exec("COMMIT");
+      } catch { try { release.exec("ROLLBACK"); } catch {} }
+      finally { release.close(); }
+    }
+  }
+  return { status: processed ? "processed" : "idle", processed };
 }
 
 export function processExactToolTraceRetry(root: string, scope: string, input: Event, capture: Capture): Event {

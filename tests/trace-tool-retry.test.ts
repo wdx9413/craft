@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { enqueueToolTraceRetry, hasPendingToolTraceRetry, listDueStopIntents, processExactToolTraceRetry, processToolTraceRetry, retireInactiveToolRetries, toolTraceRetryQueueStats, withToolTraceBarrier, writeStopIntent, withStopIntent } from "../core/interfaces/codex-tool-trace-retry.ts";
+import { enqueueToolTraceRetry, hasPendingToolTraceRetry, listDueStopIntents, processExactToolTraceRetry, processToolTraceRetry, processToolTraceRetryBatch, retireInactiveToolRetries, toolTraceRetryQueueStats, withToolTraceBarrier, writeStopIntent, withStopIntent } from "../core/interfaces/codex-tool-trace-retry.ts";
 
 test("tool retry is bounded, project scoped and idempotent without recording tool content", () => {
   const root = mkdtempSync(join(tmpdir(), "craft-tool-retry-"));
@@ -47,6 +47,48 @@ test("queue statistics expose bounded content-free backlog details", () => {
     assert.ok(Number(stats.oldest_age_ms) >= 9_000 && Number(stats.oldest_age_ms) <= 11_000);
     assert.equal(JSON.stringify(stats).includes("session"), false);
     assert.equal(JSON.stringify(stats).includes("tool"), false);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("bounded retry batches drain due events and leave later work queued", () => {
+  const root = mkdtempSync(join(tmpdir(), "craft-retry-batch-")), scope = `project:${"c".repeat(64)}`;
+  const input = { session_host: "codex", hook_event_name: "PostToolUse", session_id: "session", turn_id: "turn", tool_name: "Edit" };
+  try {
+    for (const tool_use_id of ["one", "two", "three"]) assert.equal(enqueueToolTraceRetry(root, scope, { ...input, tool_use_id }, 4, 0).status, "queued");
+    const processed: string[] = [];
+    assert.deepEqual(processToolTraceRetryBatch(root, scope, event => { processed.push(String(event.tool_use_id)); return { status: "captured" }; }, 2), { status: "processed", processed: 2 });
+    assert.deepEqual(processed, ["one", "two"]);
+    assert.equal(toolTraceRetryQueueStats(root, scope).pending, 1);
+    assert.deepEqual(processToolTraceRetryBatch(root, scope, () => ({ status: "captured" }), 0), { status: "idle", processed: 0 });
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("a nested retry batch cannot consume the same queue concurrently", () => {
+  const root = mkdtempSync(join(tmpdir(), "craft-retry-batch-lock-")), scope = `project:${"d".repeat(64)}`;
+  const input = { session_host: "codex", hook_event_name: "PostToolUse", session_id: "session", turn_id: "turn", tool_name: "Edit" };
+  try {
+    for (const tool_use_id of ["one", "two"]) assert.equal(enqueueToolTraceRetry(root, scope, { ...input, tool_use_id }, 4, 0).status, "queued");
+    let nested: Record<string, unknown> | undefined;
+    const outer = processToolTraceRetryBatch(root, scope, () => {
+      nested = processToolTraceRetryBatch(root, scope, () => ({ status: "captured" }), 2);
+      return { status: "captured" };
+    }, 1);
+    assert.deepEqual(outer, { status: "processed", processed: 1 });
+    assert.deepEqual(nested, { status: "busy", processed: 0 });
+    assert.equal(toolTraceRetryQueueStats(root, scope).pending, 1);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("an exact capture preserves its retry when a project write fence is busy", () => {
+  const root = mkdtempSync(join(tmpdir(), "craft-retry-write-busy-")), scope = `project:${"e".repeat(64)}`;
+  const input = { session_host: "codex", hook_event_name: "PostToolUse", session_id: "session", turn_id: "turn", tool_use_id: "one", tool_name: "Edit" };
+  try {
+    assert.equal(enqueueToolTraceRetry(root, scope, input, 4, 0).status, "queued");
+    const result = processExactToolTraceRetry(root, scope, input, () => {
+      throw Object.assign(new Error("write fence busy", { cause: Object.assign(new Error("database is locked"), { errcode: 5 }) }), { code: "ERR_SQLITE_ERROR" });
+    });
+    assert.deepEqual(result, { status: "waiting", reason_code: "capture_unavailable", attempts: 1 });
+    assert.equal(toolTraceRetryQueueStats(root, scope).pending, 1);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
