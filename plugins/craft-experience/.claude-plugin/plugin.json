@@ -1,0 +1,20 @@
+{
+  "name": "craft-experience",
+  "version": "0.13.1",
+  "description": "craft-experience governed context and repository tools",
+  "author": {
+    "name": "wdx9413"
+  },
+  "skills": "./skills/",
+  "mcpServers": {
+    "craft-experience": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/dist/plugin/craft-mcp.cjs",
+        "--product",
+        "experience"
+      ]
+    }
+  },
+  "hooks": "./hooks/hooks.json"
+}

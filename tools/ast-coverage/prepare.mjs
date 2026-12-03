@@ -1,0 +1,6 @@
+import fs from 'node:fs';import path from 'node:path';import {parseArgs} from 'node:util';import {inventory,REPOS} from './inventory.mjs';
+const keys=['snapshot','deps','base-loader','tool-root','output'];const {values}=parseArgs({options:Object.fromEntries(keys.map(k=>[k,{type:'string'}]))});if(keys.some(k=>!values[k]))throw new Error('Missing required arguments');
+const root=fs.realpathSync(values.snapshot),out=path.resolve(values.output),changes=inventory(root,JSON.parse(fs.readFileSync(path.join(root,'source-manifest.json'))));
+const targets=REPOS.flatMap(repo=>[...changes[repo].values()].map(x=>x.source)).sort();if(!targets.length)throw new Error('Coverage target list is empty');
+fs.mkdirSync(out,{recursive:true});fs.mkdirSync(path.join(out,'coverage'));fs.writeFileSync(path.join(out,'targets.json'),JSON.stringify(targets,null,2));
+const config={depsRoot:path.resolve(values.deps),baseLoader:path.resolve(values['base-loader']),toolRoot:path.resolve(values['tool-root']),targets:path.join(out,'targets.json'),coverageDir:path.join(out,'coverage'),report:path.join(out,'report.json')};fs.mkdirSync(path.join(root,'.scratch'),{recursive:true});fs.writeFileSync(path.join(root,'.scratch','ast-coverage-config.json'),JSON.stringify(config,null,2));console.log('targets',targets.length,'config',path.join(root,'.scratch','ast-coverage-config.json'));

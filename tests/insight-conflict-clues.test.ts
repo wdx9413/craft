@@ -1,0 +1,34 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { listConflictCandidates, saveConflictClue } from "../deploy/experience-learning/insight-conflict-clues.ts";
+import type { CraftStore, JsonObject } from "../core/infrastructure/store.ts";
+
+test("model conflict clues bind current accessible same-project candidates and remain advisory", async () => {
+  const scope = `project:${"a".repeat(64)}`, other = `project:${"b".repeat(64)}`;
+  const rows = new Map<string, JsonObject>();
+  for (const [id, project] of [["a", scope], ["b", scope], ["foreign", other]]) rows.set(id, { id, version: 1, scope: project, lifecycle: "candidate", routeable: false, experience_insight_candidate: true, source_ref: { id }, title: id, applies_when: "same", insight: id, uncertainty: "unknown" });
+  rows.set("private", { id: "private", version: 1, scope, scope_envelope: { applicability: { kind: "project", id: scope.slice(8) }, audience: { mode: "private", principal_ids: ["alice"] } }, lifecycle: "candidate", routeable: false, experience_insight_candidate: true, source_ref: { id: "private" } });
+  const store = { listProjectMetadata: (_k: string, s: string, n: number) => [...rows.values()].filter(item => item.scope === s).slice(0, n), get: (_k: string, id: string) => { if (id === "private") throw new Error("private body read"); const row = rows.get(id); if (!row) throw new Error("missing"); return row; }, find: (_k: string, id: string) => rows.get(id) ?? null, create: (_k: string, id: string, body: JsonObject) => { const record = { ...body, id, version: 1 }; rows.set(id, record); return record; }, transaction: (fn: () => unknown) => fn() } as unknown as CraftStore;
+  const verify = async (source: JsonObject) => source.id === "stale" ? "changed" : "current";
+  await assert.rejects(listConflictCandidates(store, "invalid", verify), /ConflictProjectInvalid/u);
+  const allowed = await listConflictCandidates(store, scope, verify);
+  assert.deepEqual(allowed.map(item => item.id), ["a", "b"]);
+  await assert.rejects(listConflictCandidates(store, scope, async () => new Promise(() => {})), /ConflictSourceTimeout/u);
+  const base = { relation: "possible_conflict", left_id: "a", right_id: "b", applies_when: "same", reason: "requires review" };
+  await assert.rejects(saveConflictClue(store, scope, { ...base, right_id: "foreign" }, allowed, verify, () => {}), /UnknownReference/u);
+  await assert.rejects(saveConflictClue(store, scope, { ...base, right_id: "invented" }, allowed, verify, () => {}), /UnknownReference/u);
+  await assert.rejects(saveConflictClue(store, scope, { ...base, relation: "different_conditions" }, allowed, verify, () => {}), /Invalid/u);
+  rows.get("b")!.lifecycle = "rolled_back";
+  await assert.rejects(saveConflictClue(store, scope, base, allowed, verify, () => {}), /SourceChanged/u);
+  rows.get("b")!.lifecycle = "candidate";
+  await assert.rejects(saveConflictClue(store, scope, base, allowed, async () => "changed", () => {}), /SourceChanged/u);
+  await assert.rejects(saveConflictClue(store, scope, base, allowed, verify, () => { throw new Error("authorization revoked"); }), /authorization revoked/u);
+  await assert.rejects(saveConflictClue(store, scope, base, allowed, verify, () => { rows.get("b")!.lifecycle = "rolled_back"; }), /SourceChanged/u);
+  rows.get("b")!.lifecycle = "candidate";
+  await assert.rejects(saveConflictClue(store, scope, base, allowed, async () => new Promise(() => {}), () => {}), /ConflictSourceTimeout/u);
+  assert.equal([...rows.values()].filter(item => item.insight_conflict === true).length, 0);
+  const result = await saveConflictClue(store, scope, base, allowed, verify, () => {});
+  const clue = rows.get(String(result.conflict_id))!;
+  assert.equal(clue.provenance, "model_inferred"); assert.equal(clue.confidence, "unverified"); assert.equal(clue.routeable, false); assert.equal(clue.execution_visible, false);
+  assert.equal((await saveConflictClue(store, scope, base, allowed, verify, () => {})).idempotent, true);
+});

@@ -1,0 +1,35 @@
+{
+  "name": "craft-experience",
+  "version": "0.13.1",
+  "description": "craft-experience governed context and repository tools",
+  "author": {
+    "name": "wdx9413"
+  },
+  "homepage": "https://github.com/wdx9413/craft",
+  "repository": "https://github.com/wdx9413/craft",
+  "license": "MIT",
+  "keywords": [
+    "workflow",
+    "evaluation",
+    "evolution",
+    "agent"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Craft Experience",
+    "shortDescription": "Turn sanitized execution observations into bounded experience drafts.",
+    "longDescription": "This component ingests only sanitized execution observations and creates a bounded experience draft. It does not publish changes by itself: use Craft Quality and the main Craft runtime for evaluation, signoff, canary, rollback, and routing.",
+    "developerName": "wdx9413",
+    "category": "Developer Tools",
+    "brandColor": "#000000",
+    "composerIcon": "./assets/craft-icon.svg",
+    "logo": "./assets/craft-icon.svg",
+    "capabilities": [
+      "Sanitized observation intake",
+      "Workflow draft proposals",
+      "Model evaluation contracts"
+    ]
+  },
+  "hooks": "./hooks/codex-hooks.json"
+}
