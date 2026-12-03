@@ -688,6 +688,23 @@ test("Context usage status line prefers host measurement and exposes omissions",
   } finally { await dispose(f); }
 });
 
+test("Context usage filters nested Host identity and linked records by session", async () => {
+  const f = await fixture();
+  try {
+    f.store.create("context_resolution_receipt", "nested", { host_turn: { host: "codex", session_id: "target" }, total_items: 1, total_used_chars: 12 });
+    f.store.create("context_resolution_receipt", "other", { host_turn: { host: "codex", session_id: "other" }, total_items: 2 });
+    f.store.create("context_resolution_receipt", "conflict", { session_id: "target", host_turn: { host: "codex", session_id: "other" }, total_items: 5 });
+    f.store.create("context_resolution_receipt", "host-conflict", { session_id: "target", session_host: "claude", host_turn: { host: "codex", session_id: "target" }, total_items: 5 });
+    f.store.create("context_working_set_receipt", "linked", { source_receipt_id: "nested", session_id: "target" });
+    f.store.create("context_working_set_receipt", "unrelated", { source_receipt_id: "other", session_id: "other" });
+    f.store.create("context_emission", "emitted", { source_receipt_id: "nested", session_id: "target" });
+    f.store.create("context_emission", "other-emission", { source_receipt_id: "other", session_id: "other" });
+    const result = contextUsageStatusline(f.store, { session_id: "target", session_host: "codex" });
+    assert.deepEqual(result.selected, { receipts: 1, working_sets: 1, emissions: 1, items: 1, chars: 12, omitted: 0 });
+    assert.equal((result.tokens as JsonObject).estimated, 4);
+  } finally { await dispose(f); }
+});
+
 test("Codebase LSP readiness reports configured, missing and unsupported languages without starting a server", async () => {
   const f = await fixture();
   try {

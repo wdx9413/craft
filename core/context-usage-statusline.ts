@@ -14,13 +14,21 @@ function nonNegative(value: unknown): number | null {
 export function contextUsageStatusline(store: CraftStore, args: JsonObject = {}): JsonObject {
   const sessionId = typeof args.session_id === "string" && args.session_id.trim() ? args.session_id.trim() : null;
   const host = typeof args.session_host === "string" && args.session_host.trim() ? args.session_host.trim() : null;
-  const receipts = store.list("context_resolution_receipt", SCAN_LIMIT, item =>
-    (sessionId === null || item.session_id === sessionId) && (host === null || item.session_host === host), false);
+  const receipts = store.list("context_resolution_receipt", SCAN_LIMIT, item => {
+    const turn = object(item.host_turn);
+    const sessionConflict = item.session_id != null && turn.session_id != null && item.session_id !== turn.session_id;
+    const hostConflict = item.session_host != null && turn.host != null && item.session_host !== turn.host;
+    return !sessionConflict && !hostConflict
+      && (sessionId === null || (item.session_id ?? turn.session_id) === sessionId)
+      && (host === null || (item.session_host ?? turn.host) === host);
+  }, false);
   const receiptIds = new Set(receipts.map(item => String(item.id)));
   const feedback = store.list("context_feedback", SCAN_LIMIT, item =>
     typeof item.receipt_id === "string" && receiptIds.has(item.receipt_id), false);
-  const workingSets = store.list("context_working_set_receipt", SCAN_LIMIT, undefined, false);
-  const emissions = store.list("context_emission", SCAN_LIMIT, undefined, false);
+  const inScope = (item: JsonObject) => (sessionId === null && host === null)
+    || (typeof item.source_receipt_id === "string" && receiptIds.has(item.source_receipt_id));
+  const workingSets = store.list("context_working_set_receipt", SCAN_LIMIT, inScope, false);
+  const emissions = store.list("context_emission", SCAN_LIMIT, inScope, false);
   let injected = 0, schema = 0, history = 0, measured = 0;
   for (const item of feedback) {
     const measurement = object(item.token_measurement);
