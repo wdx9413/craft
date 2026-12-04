@@ -18,6 +18,10 @@ _Avoid_: Restricting experience to procedures, or treating an unverified candida
 A connected set of situations and observations concerning an evolving problem or undertaking, from which learning may emerge; it may span conversation turns or sessions within a project.
 _Avoid_: Equating an episode with a single turn or an entire session
 
+**Cluster**:
+An identifiable grouping of resources or service instances belonging to an environment or system; its complete membership may be unknown.
+_Avoid_: Treating a cluster as one device or requiring every member to be known
+
 **Trace**:
 A scoped record of events and references that can support an assessment of what occurred; it does not establish the correctness or usefulness of an interpretation by itself.
 _Avoid_: Treating a recorded event as a validated lesson

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 
+import { validateContentBody } from "../infrastructure/content-store.ts";
 import type { CraftPaths } from "../infrastructure/paths.ts";
 import { currentActivation, projectGlobalPolicy, rollbackActivation, saveProjectGlobalPolicy } from "./activation.ts";
 import { activateGlobal } from "./activation.ts";
@@ -13,7 +14,7 @@ import { deriveAssetKind, normalizeTaskTrace, traceDigest, traceFeatures } from 
 import { hasSuccessfulUse, recordUse, type UseOutcome, type UseStage } from "./use-ledger.ts";
 import type { AssetDomain, AssetKind, AssetRef, EvaluationVerdict, GovernanceRecord, JsonObject, NoteSubjectType, ScopeEnvelope, SelfEvolutionReceipt, TaskTrace } from "./types.ts";
 import { isAssetKind } from "./types.ts";
-import { normalizeScope } from "./world-model.ts";
+import { normalizeScope, scopesCompatible } from "./world-model.ts";
 import { activateWorldEntity, confirmWorldEntity, getWorldEntity, linkWorldEntities, listWorldEntities, mergeWorldEntities, registerWorldEntity, resolveWorldEntity, restoreWorldRelation, revokeWorldEntity, revokeWorldRelation, rollbackWorldEntity } from "./world-model.ts";
 
 export interface ProjectBinding { readonly key_id: string; readonly secret: string; readonly scope_id: string; }
@@ -244,7 +245,21 @@ export function selfEvolutionNotes(paths: CraftPaths, args: JsonObject): JsonObj
   const store = projectStore(paths, args, binding);
   const scope = bindingScope(args, binding);
   const action = text(args.action) || "list";
-  if (action === "create") return json(createNote(store, { subject_type: args.subject_type as NoteSubjectType, subject_ref: requiredText(args.subject_ref, "subject_ref"), scope_envelope: scope, text: requiredText(args.text, "text"), source_refs: sourceRefs(args.source_refs), status: args.status as never }));
+  if (action === "create") {
+    const subjectType = args.subject_type as NoteSubjectType;
+    const subjectRef = requiredText(args.subject_ref, "subject_ref");
+    const sources = sourceRefs(args.source_refs);
+    const noteText = requiredText(args.text, "text");
+    if (["system", "cluster", "cluster_node", "service_instance", "endpoint"].includes(subjectType)) {
+      const entity = getWorldEntity(store, subjectRef);
+      if (!entity || entity.kind !== subjectType || !scopesCompatible(entity.scope_envelope, scope)
+        || ["revoked", "stale", "merged"].includes(entity.status)) throw new Error("World Note subject is unavailable");
+      if (!sources.length || sources.length > 4 || args.status === "confirmed") throw new Error("World Note requires a bounded source list and starts observed");
+      validateContentBody(noteText);
+    }
+    return json(createNote(store, { subject_type: subjectType, subject_ref: subjectRef, scope_envelope: scope,
+      text: noteText, source_refs: sources, status: args.status as never }));
+  }
   if (action === "confirm") return json(confirmNote(store, requiredText(args.id, "id"), args.expected_version === undefined ? undefined : Number(args.expected_version)));
   if (action === "revoke") return json(revokeNote(store, requiredText(args.id, "id"), args.expected_version === undefined ? undefined : Number(args.expected_version), text(args.reason) || "revoked"));
   if (action === "list") return { notes: json(listNotes(store, scope, args.subject_type as NoteSubjectType | undefined, args.status as never)) };

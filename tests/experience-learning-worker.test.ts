@@ -9,7 +9,7 @@ import { after, default as test } from "node:test";
 import type { ChatResult, ModelProviderSpec, ModelTransport } from "../core/model-gateway.ts";
 import { PROVIDER_CATALOG } from "../core/model-gateway.ts";
 import type { JsonObject } from "../core/infrastructure/store.ts";
-import { McpStdioClient, boundedPollInterval, drainToolTraceRetries, learningComponents, learningMcpRequestTimeoutMs, learningPollInterval, learningTaskCandidateResult, learningWorkFound, mcpCommandOptions, runDistillationOnce, runEvaluationOnce, runLearningTick, runOnce, type ExperienceLearningClient } from "../deploy/experience-learning/worker.ts";
+import { McpStdioClient, boundedPollInterval, drainToolTraceRetries, learningComponents, learningMcpRequestTimeoutMs, learningPollInterval, learningTaskCandidateResult, learningWorkFound, mcpCommandOptions, runDistillationOnce, runEvaluationOnce, runLearningTick, runOnce, runProgramMemorySubmissionOnce, runTerminalRetryOnce, runtimeProgramMemorySubmissionPort, type ExperienceLearningClient } from "../deploy/experience-learning/worker.ts";
 import { CRAFT_RELEASE_VERSION } from "../core/version.ts";
 import { learningFailureKind, learningTickStatus } from "../deploy/experience-learning/learning-tick.ts";
 import { openCapabilityService } from "../core/interfaces/mcp/runtime.ts";
@@ -18,6 +18,9 @@ import { craftPaths } from "../core/infrastructure/paths.ts";
 import { CraftService } from "../core/service.ts";
 import { LocalSupervisor } from "../core/supervisor.ts";
 import { readVolatileLearningState } from "../core/codex-session-archive.ts";
+import { stableDigest } from "../core/digest.ts";
+import { verifiedKnowledgeTopicRef } from "../deploy/experience-learning/owned-client.ts";
+import { mintEvolutionProjectBinding } from "../core/evolution-project-binding.ts";
 
 const fixtureSupervisors = new Map<string, { supervisor: LocalSupervisor; store: CraftStore }>();
 async function startFixtureSupervisor(root: string): Promise<void> {
@@ -31,6 +34,209 @@ async function closeFixtureSupervisor(root: string): Promise<void> {
   fixtureSupervisors.delete(root); await current.supervisor.close(); current.store.close();
 }
 after(async () => { for (const root of [...fixtureSupervisors.keys()]) await closeFixtureSupervisor(root); });
+
+test("Program Memory submission is opt-in, scoped, reconciled, and retries partial owner failures", async () => {
+  const client = { call: async () => ({}) } as unknown as ExperienceLearningClient;
+  assert.deepEqual(await runProgramMemorySubmissionOnce(client, { CRAFT_CONTINUOUS_LEARNING: "0" }),
+    { processed: 0, waiting: 0, reason: "continuous_learning_disabled", outcomes: [] });
+  assert.deepEqual(await runProgramMemorySubmissionOnce(client, {}, { due: () => ({ items: [] }), submit: () => ({}), dispatch: () => ({}) }),
+    { processed: 0, waiting: 0, reason: "waiting_configuration", outcomes: [] });
+  const calls: string[] = [];
+  const result = await runProgramMemorySubmissionOnce(client, { CRAFT_LEARNING_PROJECT_SCOPES: JSON.stringify([
+    { kind: "project", id: "project:one" }, { kind: "project", id: "project:two" },
+  ]) }, {
+    reconcile: scope => { calls.push(`reconcile:${scope.id}`); return { status: "checked" }; },
+    due: scope => ({ items: scope.id === "project:one" ? [
+      { id: "ready", status: "ready" }, { id: "waiting", status: "pending", reason: "evidence_pending" },
+    ] : [{ id: "failed", status: "ready" }] }),
+    submit: id => { calls.push(`submit:${id}`); if (id === "failed") throw new Error("private failure"); return { status: "submitted", procedure_id: "procedure-one" }; },
+    dispatch: id => ({ dispatch: { id: `dispatch-${id}` } }),
+  });
+  assert.equal(result.processed, 2);
+  assert.equal(result.waiting, 1);
+  assert.deepEqual(calls, ["reconcile:project:one", "submit:ready", "reconcile:project:two", "submit:failed"]);
+  assert.deepEqual((result.outcomes as JsonObject[]).map(item => item.status), ["submitted", "waiting", "retryable"]);
+  assert.equal(JSON.stringify(result).includes("private failure"), false);
+  await assert.rejects(runProgramMemorySubmissionOnce(client, { CRAFT_LEARNING_PROJECT_SCOPES: "{}" }, {
+    due: () => ({ items: [] }), submit: () => ({}), dispatch: () => ({}) }), /must be an array/u);
+});
+
+test("Program Memory submission validates scopes and records invalid receipts as retryable", async () => {
+  const client = { call: async () => ({}) } as unknown as ExperienceLearningClient;
+  const empty = await runProgramMemorySubmissionOnce(client, { CRAFT_LEARNING_PROJECT_SCOPES: "[]" },
+    { due: () => ({ items: [] }), submit: () => ({}), dispatch: () => ({}) });
+  assert.deepEqual(empty, { processed: 0, waiting: 0, outcomes: [], reconciliation: [] });
+  await assert.rejects(runProgramMemorySubmissionOnce(client, { CRAFT_LEARNING_PROJECT_SCOPES: JSON.stringify([{ kind: "global", id: "global" }]) },
+    { due: () => ({ items: [] }), submit: () => ({}), dispatch: () => ({}) }), /explicit project scopes/u);
+  const result = await runProgramMemorySubmissionOnce(client, { CRAFT_LEARNING_PROJECT_SCOPES: JSON.stringify([{ kind: "project", id: "project:one" }]) }, {
+    due: () => ({ items: [{ id: "bad-receipt", status: "ready" }, { id: "dispatch-error", status: "ready" }] }),
+    submit: id => id === "bad-receipt" ? { status: "waiting" } : { status: "submitted", procedure_id: "procedure" },
+    dispatch: () => { throw new Error("private dispatch detail"); },
+  });
+  assert.deepEqual((result.outcomes as JsonObject[]).map(item => [item.status, item.reason]), [
+    ["retryable", "Error"], ["retryable", "Error"],
+  ]);
+  assert.doesNotMatch(JSON.stringify(result), /private dispatch detail/u);
+});
+
+test("Program Memory accepts explicit design bindings and defaults missing queue reasons", async () => {
+  const client = { call: async () => ({}) } as unknown as ExperienceLearningClient;
+  let submitted = false;
+  const result = await runProgramMemorySubmissionOnce(client, {
+    CRAFT_LEARNING_PROJECT_SCOPES: JSON.stringify([{ kind: "project", id: "project:p" }]),
+    CRAFT_PROGRAM_MEMORY_DESIGNS: JSON.stringify({ "project:p": { evaluator: "approved" } }),
+  }, {
+    reconcile: scope => ({ status: "checked", scope }),
+    due: () => ({ items: [{ id: "pending", status: "pending" }] }),
+    submit: () => { submitted = true; return {}; }, dispatch: () => ({}),
+  });
+  assert.equal(result.waiting, 1);
+  assert.deepEqual(result.outcomes, [{ id: "pending", status: "waiting", reason: "waiting_evidence" }]);
+  assert.equal(submitted, false);
+  await assert.rejects(runProgramMemorySubmissionOnce(client, { CRAFT_PROGRAM_MEMORY_DESIGNS: "[]", CRAFT_LEARNING_PROJECT_SCOPES: "[]" }, {
+    due: () => ({ items: [] }), submit: () => ({}), dispatch: () => ({}),
+  }), /must be an object/u);
+});
+
+test("runtime Program Memory port routes submission and evaluation dispatch to their owners", () => {
+  const calls: JsonObject[] = [];
+  const service = {
+    evolutionProgramMemoryReconcile(args: JsonObject) { calls.push(args); return { status: "checked" }; },
+    evolutionProgramMemorySubmissionDue(args: JsonObject) { calls.push(args); return { items: [] }; },
+    evolutionProgramMemorySubmit(args: JsonObject) { calls.push(args); return { status: "submitted" }; },
+  };
+  const owner = { experienceLearningEvaluationDispatch(args: JsonObject) { calls.push(args); return { dispatch: { id: "dispatch" } }; } };
+  const port = runtimeProgramMemorySubmissionPort(service, owner, { "project:p": { evaluator: "trusted" } });
+  const scope = { kind: "project", id: "project:p" };
+  assert.deepEqual(port.reconcile!(scope), { status: "checked" });
+  assert.deepEqual(port.due(scope), { items: [] });
+  assert.deepEqual(port.submit("candidate", scope), { status: "submitted" });
+  assert.deepEqual(port.dispatch("procedure"), { dispatch: { id: "dispatch" } });
+  assert.deepEqual(calls.map(item => Object.keys(item).sort()), [["design_bindings", "scope"], ["limit", "scope"], ["id", "scope"], ["procedure_id"]]);
+});
+
+test("Program Memory runtime honors registered project scopes, revocation and owner readiness", async () => {
+  const root = mkdtempSync(join(tmpdir(), "craft-program-memory-runtime-"));
+  const projectRoot = join(root, "project"); mkdirSync(projectRoot);
+  const dataDir = join(root, "data");
+  const env = { ...process.env, CRAFT_DATA_DIR: dataDir, CRAFT_CONTEXT_MEMBERS: "experience", CRAFT_CONTINUOUS_LEARNING: "1" };
+  try {
+    let runtime = await openCapabilityService("context", env);
+    const identity = runtime.service.scopeIdentityResolveProject({ project_root: projectRoot }).identity as JsonObject;
+    const scope = identity.canonical_scope as { kind: "project"; id: string };
+    mintEvolutionProjectBinding(runtime.store, { scope, project_root: projectRoot, host: "codex", session_id: "session-1", turn_id: "turn-1" });
+    runtime.close();
+    const submitted = await runProgramMemorySubmissionOnce({ async call() { return {}; } }, env);
+    assert.equal(submitted.waiting, 0);
+    assert.equal(((submitted.reconciliation as JsonObject[])[0]?.scope as JsonObject | undefined)?.id, scope.id);
+
+    const unregisteredScope = { kind: "project" as const, id: `project:${"e".repeat(64)}` };
+    const unregistered = await runProgramMemorySubmissionOnce({ async call() { return {}; } }, { ...env,
+      CRAFT_LEARNING_PROJECT_SCOPES: JSON.stringify([unregisteredScope]) });
+    assert.deepEqual(unregistered.outcomes, [{ scope: unregisteredScope, status: "waiting", reason: "project_scope_not_registered" }]);
+
+    runtime = await openCapabilityService("context", env);
+    const enrollment = runtime.store.list("context_learning_enrollment", 10, item => (item.scope as JsonObject | undefined)?.id === scope.id)[0]!;
+    runtime.store.save("context_learning_enrollment", String(enrollment.id), { ...enrollment, status: "disabled" });
+    runtime.close();
+    const disabled = await runProgramMemorySubmissionOnce({ async call() { return {}; } }, { ...env,
+      CRAFT_LEARNING_PROJECT_SCOPES: JSON.stringify([scope]) });
+    assert.deepEqual(disabled.outcomes, [{ scope, status: "waiting", reason: "learning_enrollment_disabled" }]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+
+  const noOwnerRoot = mkdtempSync(join(tmpdir(), "craft-program-memory-no-owner-"));
+  const noOwnerEnv = { ...process.env, CRAFT_DATA_DIR: noOwnerRoot, CRAFT_CONTEXT_MEMBERS: "", CRAFT_CONTINUOUS_LEARNING: "1",
+    CRAFT_LEARNING_PROJECT_SCOPES: JSON.stringify([{ kind: "project", id: `project:${"f".repeat(64)}` }]) };
+  try {
+    const initialized = await openCapabilityService("context", noOwnerEnv);
+    initialized.close();
+    assert.deepEqual(await runProgramMemorySubmissionOnce({ async call() { return {}; } }, noOwnerEnv), {
+      processed: 0, waiting: 0, reason: "experience_owner_unavailable", outcomes: [],
+    });
+  } finally { rmSync(noOwnerRoot, { recursive: true, force: true }); }
+});
+
+test("held-out evaluation records trusted adapter evidence and rejects incomplete reports", async () => {
+  const envFor = (report: JsonObject) => ({ CRAFT_HELD_OUT_ADAPTER_COMMAND: JSON.stringify([
+    process.execPath, "-e", `process.stdin.resume();process.stdin.on('end',()=>process.stdout.write(${JSON.stringify(JSON.stringify(report))}))`,
+  ]) });
+  const calls: string[] = [];
+  const client: ExperienceLearningClient = { async call(name) {
+    calls.push(name);
+    if (name === "craft_experience_learning_evaluation_dispatch_next") return { status: "idle" };
+    if (name === "craft_experience_learning_evaluation_dispatch_list") return { dispatches: [{ id: "held", stage: "held_out" }] };
+    if (name === "craft_evaluation_contract_task_effect_record") return { result: { eligible: true } };
+    if (name === "craft_evaluation_contract_get") return { contract: { stage_history: [] } };
+    if (name === "craft_experience_learning_evaluation_result") return { dispatch: { id: "held", status: "passed" } };
+    return {};
+  } };
+  const completed = await runEvaluationOnce(client, envFor({ contract_id: "contract", evaluation_id: "evaluation" }));
+  assert.equal(((completed.outcomes as JsonObject[])[0]!).status, "passed");
+  assert(calls.includes("craft_evaluation_contract_record"));
+  const incomplete = await runEvaluationOnce(client, envFor({ evaluation_id: "evaluation" }));
+  assert.deepEqual((incomplete.outcomes as JsonObject[])[0], {
+    dispatch_id: "held", stage: "held_out", status: "retryable", reason: "Error",
+  });
+});
+
+test("held-out evaluation tolerates missing history and sparse dispatch metadata", async () => {
+  const env = { CRAFT_HELD_OUT_ADAPTER_COMMAND: JSON.stringify([
+    process.execPath, "-e", `process.stdin.resume();process.stdin.on('end',()=>process.stdout.write(${JSON.stringify(JSON.stringify({ contract_id: "contract", evaluation_id: "evaluation" }))}))`,
+  ]) };
+  const calls: string[] = [];
+  const result = await runEvaluationOnce({ async call(name) {
+    calls.push(name);
+    if (name === "craft_experience_learning_evaluation_dispatch_next") return { status: "idle" };
+    if (name === "craft_experience_learning_evaluation_dispatch_list") return { dispatches: [{ id: "held-sparse", stage: "held_out" }] };
+    if (name === "craft_evaluation_contract_task_effect_record") return { result: { eligible: true } };
+    if (name === "craft_evaluation_contract_get") return { contract: {} };
+    if (name === "craft_experience_learning_evaluation_result") return { dispatch: {}, next_dispatch: { id: "next", stage: "canary" } };
+    return {};
+  } }, env);
+  assert.equal((result.outcomes as JsonObject[])[0]?.status, "unknown");
+  assert(calls.includes("craft_evaluation_contract_record"));
+});
+
+test("terminal retry cursor advances, validates records and preserves retry scan state", async () => {
+  assert.deepEqual(await runTerminalRetryOnce({ async call() { return { retries: [], next_cursor: "cursor-1" }; } }),
+    { status: "idle", scan_has_more: true });
+  assert.deepEqual(await runTerminalRetryOnce({ async call() { return { retries: [] }; } }),
+    { status: "idle", scan_has_more: false });
+  await assert.rejects(runTerminalRetryOnce({ async call() { return {}; } }), /TerminalRetryListInvalid/u);
+  await assert.rejects(runTerminalRetryOnce({ async call() { return { retries: [{}] }; } }), /TerminalRetryInvalid/u);
+  assert.deepEqual(await runTerminalRetryOnce({ async call(name) {
+    if (name === "craft_experience_terminal_retry_list_internal") return { retries: [{ retry_id: "retry-1", scope: "project:p" }, { retry_id: "retry-2", scope: "project:p" }] };
+    return { status: "completed" };
+  } }), { status: "completed", scan_has_more: true });
+  await assert.rejects(runTerminalRetryOnce({ async call(name) {
+    return name === "craft_experience_terminal_retry_list_internal" ? { retries: [{ retry_id: "retry-3", scope: "project:p" }] } : Promise.reject(new Error("failed"));
+  } }), error => error instanceof Error && (error as Error & { scan_has_more?: boolean }).scan_has_more === false);
+});
+
+test("Knowledge topic association accepts one current reviewed match even when titles differ", async () => {
+  const scope = `project:${"a".repeat(64)}`, content = "同一主题的正式知识摘要。";
+  const hit = { claim_id: "claim:formal", claim_version: 3, content_digest: stableDigest(content), status: "reviewed", title: "原正式标题" };
+  let getCalls = 0;
+  const lookup = (hits: JsonObject[], omitted_count = 0) => verifiedKnowledgeTopicRef("重复任务导致两次提交", scope,
+    async args => { assert.equal(args.scope_kind, "project"); assert.equal(args.scope_id, scope.slice("project:".length)); return { hits, omitted_count }; },
+    args => { getCalls++; return { claim: { ...hit, id: args.claim_id, version: args.version, status: "reviewed", scope,
+      content, title: "原正式标题" } }; });
+  const linked = await lookup([hit]);
+  assert.equal(linked?.id, hit.claim_id);
+  assert.equal(linked?.version, hit.claim_version);
+  assert.equal(linked?.summary_digest, stableDigest(content));
+  assert.equal((linked?.scope as JsonObject).id, scope);
+  assert.equal(await lookup([]), null);
+  assert.equal(await lookup([hit, { ...hit, claim_id: "claim:second" }]), null);
+  assert.equal(await lookup([hit], 1), null);
+  assert.equal(await verifiedKnowledgeTopicRef("topic", `project:${"b".repeat(64)}`, async () => ({ hits: [], omitted_count: 0 }), () => ({})), null);
+  const invalid = async (claim: JsonObject) => verifiedKnowledgeTopicRef("topic", scope, async () => ({ hits: [hit], omitted_count: 0 }),
+    () => ({ claim: { ...claim, id: hit.claim_id } }));
+  assert.equal(await invalid({ ...hit, version: 4, status: "reviewed", scope, content, title: hit.title }), null);
+  assert.equal(await invalid({ ...hit, version: 3, status: "expired", scope, content, title: hit.title }), null);
+  assert.equal(await invalid({ ...hit, version: 3, status: "reviewed", scope: `project:${"b".repeat(64)}`, content, title: hit.title }), null);
+  assert(getCalls > 0);
+});
 
 test("reports Knowledge recovery waits without including untrusted detail", () => {
   for (const [key, label] of [["task_candidates", "candidate"], ["evaluation_cases", "evaluation"]] as const) {
@@ -723,6 +929,7 @@ test("empty Experience passes back off to a bounded interval and any processed w
   assert.equal(learningWorkFound({ tool_retry: { status: "idle", processed: 0, pending_lower_bound: 3, due_lower_bound: 0 } }), true);
   assert.equal(learningWorkFound({ tool_retry: { status: "idle", processed: 0, pending_lower_bound: 0, due_lower_bound: 0 } }), false);
   assert.equal(learningWorkFound({ insight_capture: { status: "waiting_for_model" } }), false);
+  assert.equal(learningWorkFound({ terminal_cleanup: { scan_has_more: true } }), true);
   assert.equal(learningWorkFound({ processed: 0, evaluation: null, scenario_classification: {} }), false);
   assert.throws(() => learningPollInterval(0, 1), /bounds are invalid/u);
   assert.throws(() => learningPollInterval(30_000, -1), /bounds are invalid/u);
@@ -740,6 +947,20 @@ test("tool trace retry drain runs bounded batches before other Experience work",
   assert.equal(result.pending_lower_bound, 2);
   assert.equal(result.oldest_age_ms, 9_000);
   assert.equal((result.outcomes as unknown[]).length, 3);
+});
+
+test("tool trace retry drain validates bounds and handles idle and waiting replies", async () => {
+  const client = (reply: JsonObject): ExperienceLearningClient => ({ async call() { return reply; } });
+  await assert.rejects(drainToolTraceRetries(client({}), 0), /1\.\.8/u);
+  await assert.rejects(drainToolTraceRetries(client({}), 9), /1\.\.8/u);
+  assert.equal((await drainToolTraceRetries(client({}))).status, "idle");
+  const waiting = await drainToolTraceRetries(client({ status: "processed", processed: 1, due_lower_bound: 1,
+    outcomes: [null, "invalid", { id: "accepted" }] } as unknown as JsonObject), 1);
+  assert.equal(waiting.status, "processed");
+  assert.equal(waiting.processed, 1);
+  assert.deepEqual(waiting.outcomes, [{ id: "accepted" }]);
+  assert.equal((await drainToolTraceRetries(client({ status: "processed", processed: 0, due_lower_bound: 2 }), 1)).status, "waiting");
+  assert.equal((await drainToolTraceRetries(client({ status: "processed", processed: 1, due_lower_bound: 1 }), 1)).status, "processed");
 });
 
 test("continuous learning tick contains transient Experience and Knowledge failures and recovers on the next pass", async () => {
@@ -778,6 +999,23 @@ test("continuous learning tick contains transient Experience and Knowledge failu
   assert.deepEqual(learningTickStatus(experienceOnly, false), { diagnostics: "", exit_code: null });
   const collected = await runLearningTick(deps, false, ["experience"], async () => ({ status: "completed", tasks_indexed: 2, raw_content_stored: false }));
   assert.deepEqual(collected.session_collection, { status: "completed", tasks_indexed: 2, raw_content_stored: false });
+  const stageOnly = await runLearningTick({ ...deps, insight_capture_enabled: true, env: { ...directWorkerEnv, CRAFT_DATASEC_RULES: "" } },
+    false, ["experience"], async () => ({ sessions_processed: 1, tasks_completed: 1 }), [], false);
+  assert.equal(stageOnly.skipped, true);
+  assert.equal((stageOnly.insight_capture as JsonObject).status, "waiting_for_datasec_policy");
+  const idleStage = await runLearningTick({ ...deps, insight_capture_enabled: true },
+    false, ["experience"], async () => ({ sessions_processed: 0, tasks_completed: 1 }), [], false);
+  assert.equal(idleStage.insight_capture, undefined);
+  const stageRoot = mkdtempSync(join(tmpdir(), "craft-insight-stage-failure-"));
+  try {
+    const rules = join(stageRoot, "rules.json"); writeFileSync(rules, JSON.stringify([{ name: "marker", pattern: "SENSITIVE_MARKER" }]));
+    const failedStage = await runLearningTick({ ...deps, insight_capture_enabled: true,
+      client: { async call() { throw new TypeError("private archive failure"); } },
+      env: { ...directWorkerEnv, CRAFT_DATASEC_RULES: rules } }, false, ["experience"],
+    async () => ({ sessions_processed: 1, tasks_completed: 1 }), [], false);
+    assert.deepEqual(failedStage.insight_capture, { status: "failed", failure_kind: "Error", raw_content_stored: false });
+    assert.equal(JSON.stringify(failedStage).includes("private archive failure"), false);
+  } finally { rmSync(stageRoot, { recursive: true, force: true }); }
   const failedCollection = await runLearningTick(deps, false, ["experience"], async () => { throw new TypeError("private session path"); });
   assert.deepEqual(failedCollection.session_collection, { status: "failed", failure_kind: "TypeError" });
   assert.deepEqual(learningTickStatus(failedCollection, true), { diagnostics: "Craft Codex session collection failed (TypeError).\n", exit_code: 1 });
@@ -1742,6 +1980,28 @@ test("tool and terminal cleanup failures remain separate while the worker contin
   assert(calls.includes("craft_experience_learning_evaluation_dispatch_next"));
   assert(!JSON.stringify(result).includes("private tool detail"));
   assert(!JSON.stringify(result).includes("private cleanup detail"));
+});
+
+test("runOnce contains submission, insight and recovery failures without leaking details", async () => {
+  const root = mkdtempSync(join(tmpdir(), "craft-learning-run-once-failures-"));
+  const rules = join(root, "rules.json"); writeFileSync(rules, JSON.stringify([{ name: "marker", pattern: "SENSITIVE_MARKER" }]));
+  const client: ExperienceLearningClient = { async call(name) {
+    if (name === "craft_evaluation_model_ticket_list") return { tickets: [] };
+    if (name === "craft_experience_learning_evaluation_dispatch_next") return { status: "idle" };
+    if (name === "craft_experience_learning_evaluation_dispatch_list") return { dispatches: [] };
+    if (name === "craft_experience_terminal_retry_cleanup_internal") throw new RangeError("private cleanup");
+    throw new TypeError(`private failure ${name}`);
+  } };
+  try {
+    const result = await runOnce({ client, insight_capture_enabled: true, transport: fixture().transport,
+      env: { CRAFT_DATA_DIR: join(root, "data"), CRAFT_DATASEC_RULES: rules, CRAFT_PROGRAM_MEMORY_DESIGNS: "not-json" } });
+    assert.equal((result.program_memory_submission as JsonObject).failure_kind, "SyntaxError");
+    assert.equal((result.insight_capture as JsonObject).failure_kind, "Error");
+    assert.equal((result.terminal_cleanup as JsonObject).failure_kind, "RangeError");
+    assert.equal((result.terminal_retry as JsonObject).failure_kind, "TypeError");
+    assert.equal((result.recovery_capture as JsonObject).failure_kind, "TypeError");
+    assert.doesNotMatch(JSON.stringify(result), /private failure|private cleanup/u);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test("Knowledge worker incrementally executes session candidate, held-out evaluation and adjudication stages", async () => {

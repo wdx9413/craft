@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { JsonObject } from "../core/infrastructure/store.ts";
 import { applyHistoricalReplayCleanup, captureHistoricalReplayBatch, createHistoricalSourceLineage,
-  previewHistoricalReplayCleanup, type HistoricalReplayDependencies, type HistoricalReplayOwner } from "../core/historical-learning-replay.ts";
+  previewHistoricalReplayCapture, previewHistoricalReplayCleanup, type HistoricalReplayDependencies, type HistoricalReplayOwner } from "../core/historical-learning-replay.ts";
 
 const sessions = [
   "01a20640-e1a2-78f3-8740-e5354135c5b8",
@@ -70,6 +70,22 @@ function deps(overrides: Partial<HistoricalReplayDependencies> = {}): Historical
     readExcerpt: async id => ({ ...excerpt, task_id: id, session_id: id === "task-2" ? sessions[1] : sessions[0] }),
     resolveEvidence: id => ({ id, version: 1 }), owners: [owner("memory"), owner("knowledge"), owner("experience"), owner("notes")], ...overrides };
 }
+
+test("capture preview is content-free and rejects a changed source batch before writes", async () => {
+  const store = new MemoryStore();
+  const input = deps({ store: store as unknown as HistoricalReplayDependencies["store"],
+    readExcerpt: async id => ({ ...excerpt, task_id: id, task_goal: "脱敏 Logbook 预览输入", session_id: id === "task-2" ? sessions[1] : sessions[0],
+      evidence_ids: id === "task-2" ? [] : excerpt.evidence_ids }) });
+  const preview = await previewHistoricalReplayCapture(input);
+  assert.equal(preview.task_count, 2);
+  assert.equal(preview.eligible_task_count, 1);
+  assert.deepEqual(preview.planned_owners, ["memory", "knowledge", "experience", "notes"]);
+  assert.doesNotMatch(JSON.stringify(preview), /脱敏 Logbook 预览输入/u);
+  assert.equal(store.rows.size, 0);
+  await assert.rejects(captureHistoricalReplayBatch("replay-fresh", { ...input, listTasks: async () => ({ tasks: [task] }) },
+    String(preview.source_batch_digest)), /preview again/u);
+  assert.equal(store.rows.size, 0);
+});
 
 test("batch replay reads only allowlisted candidate tasks, stores content-free receipts, and retries idempotently", async () => {
   const store = new MemoryStore(); let reads = 0; let captures = 0;

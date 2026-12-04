@@ -1,3 +1,4 @@
+import type { ContentRef } from "./infrastructure/content-store.ts";
 import { stableDigest } from "./digest.ts";
 import type { CraftStore, JsonObject } from "./infrastructure/store.ts";
 
@@ -37,6 +38,22 @@ function sourceRef(value: unknown, scope: string): JsonObject {
 }
 
 function kind(member: Member): string { return `${member}_interaction_candidate`; }
+function relatedAssetRefs(value: unknown): JsonObject[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 3) throw new Error("Interaction related assets are invalid");
+  return value.map(raw => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Interaction related assets are invalid");
+    const ref = raw as JsonObject;
+    if (Object.keys(ref).some(key => !["member", "id", "version", "digest", "summary_digest", "scope", "status", "title"].includes(key))
+      || ref.member !== "knowledge" || typeof ref.id !== "string" || !/^[A-Za-z0-9._:-]{1,200}$/u.test(ref.id)
+      || typeof ref.version !== "number" || !Number.isSafeInteger(ref.version) || ref.version < 1
+      || typeof ref.digest !== "string" || !/^sha256:[a-f0-9]{64}$/u.test(ref.digest)
+      || typeof ref.summary_digest !== "string" || !/^sha256:[a-f0-9]{64}$/u.test(ref.summary_digest)
+      || (ref.scope as JsonObject | undefined)?.kind !== "project" || typeof (ref.scope as JsonObject | undefined)?.id !== "string"
+      || ref.status !== "reviewed") throw new Error("Interaction related assets are invalid");
+    return ref;
+  });
+}
 function revocationAnchor(member: Member, scope: string, source: JsonObject): { kind: string; id: string; payload: JsonObject } {
   const anchorKind = `${member}_interaction_revoked_anchor`;
   const identity = { scope, task_id: source.task_id, session_id: source.session_id, turn_id: source.turn_id };
@@ -57,12 +74,26 @@ export async function saveInteractionCandidate(store: CraftStore, member: Member
   const title = boundedText(args.title, "title", 240), content = boundedText(args.content, "content", 4_000);
   const uncertainty = boundedText(args.uncertainty, "uncertainty", 1_000);
   const authorizationEpoch = boundedText(args.authorization_epoch, "authorization_epoch", 80);
+  const topicDigest = args.topic_digest === undefined ? undefined : boundedText(args.topic_digest, "topic_digest", 71);
+  if (topicDigest !== undefined && !/^sha256:[a-f0-9]{64}$/u.test(topicDigest)) throw new Error("topic_digest is invalid");
+  const related = relatedAssetRefs(args.related_asset_refs);
+  if (related.some(ref => (ref.scope as JsonObject).id !== scope)) throw new Error("Interaction related asset scope is invalid");
   if (await verify(source, scope) !== "current") throw new Error("Interaction source unavailable or changed");
   const id = `${kind(member)}_${stableDigest({ scope, source, authorizationEpoch }).slice(-32)}`;
   const body = { scope: { kind: "project", id: scope }, title, content, uncertainty, source_ref: source,
+    ...(topicDigest ? { topic_digest: topicDigest } : {}), ...(related.length ? { related_asset_refs: related } : {}),
     lifecycle: "candidate", confidence: "unverified", routeable: false, execution_authorized: false, provenance, authorization_epoch: authorizationEpoch };
   authorize();
   assertNotRevoked(store, member, scope, source);
+  const publish = (version: number) => {
+    const relatedSection = related.length ? `\n\n## 关联正式 Knowledge\n\n${related.map(ref => `- ${String(ref.title ?? ref.id)} @ ${ref.id} v${ref.version} (${ref.digest})`).join("\n")}` : "";
+    const markdown = `# ${title}\n\n${content}\n\n## 不确定性\n\n${uncertainty}${relatedSection}`;
+    const contentRef = store.contentStore.writeSync({ kind: member,
+      record_id: `${id}-${stableDigest(markdown).slice(-16)}`, version: version + 1, scope, title,
+      status: "candidate", sensitivity: "internal", source_id: String(source.source_digest), body: markdown });
+    authorize();
+    return store.updateIfVersion(kind(member), id, version, { ...body, content_ref: contentRef });
+  };
   const existing = store.find(kind(member), id);
   if (existing) {
     if (existing.authorization_epoch !== authorizationEpoch) throw new Error("Interaction authorization epoch changed");
@@ -73,7 +104,7 @@ export async function saveInteractionCandidate(store: CraftStore, member: Member
     if (existing.lifecycle === "pending_authorization" && ["title", "content", "uncertainty"].some(key => existing[key] !== undefined)) throw new Error("Legacy interaction intent unavailable");
     if (existing.lifecycle === "pending_authorization") {
       authorize();
-      const published = store.updateIfVersion(kind(member), id, Number(existing.version), body);
+      const published = publish(Number(existing.version));
       return { id, version: published.version, idempotent: false };
     }
     return { id, version: existing.version, idempotent: true };
@@ -81,16 +112,20 @@ export async function saveInteractionCandidate(store: CraftStore, member: Member
   const pending = store.create(kind(member), id, { scope: body.scope, source_ref: source, authorization_epoch: authorizationEpoch,
     lifecycle: "pending_authorization", confidence: "unverified", routeable: false, execution_authorized: false, provenance: "model_inferred" });
   authorize();
-  const saved = store.updateIfVersion(kind(member), id, Number(pending.version), body);
+  const saved = publish(Number(pending.version));
   return { id, version: saved.version, idempotent: false };
 }
 
-export async function readInteractionCandidate(store: CraftStore, member: Member, scopeValue: string, id: string, verify: VerifySource, epoch: () => string | null): Promise<JsonObject> {
+export async function readInteractionCandidate(store: CraftStore, member: Member, scopeValue: string, id: string, verify: VerifySource, epoch: () => string | null, expectedVersion?: unknown): Promise<JsonObject> {
   const scope = projectScope(scopeValue);
   if (!new RegExp(`^${kind(member)}_[a-f0-9]{32}$`, "u").test(id)) throw new Error("Interaction candidate unavailable");
   const metadata = store.findMetadata(kind(member), id);
   if (!metadata || (metadata.scope as JsonObject | undefined)?.kind !== "project" || (metadata.scope as JsonObject | undefined)?.id !== scope) throw new Error("Interaction candidate scope unavailable");
+  if (expectedVersion !== undefined && (!Number.isSafeInteger(expectedVersion) || expectedVersion !== metadata.version)) {
+    throw new Error("Interaction candidate version unavailable");
+  }
   const record = store.get(kind(member), id);
+  if (expectedVersion !== undefined && expectedVersion !== record.version) throw new Error("Interaction candidate version unavailable");
   if (record.lifecycle !== "candidate" || (record.scope as JsonObject | undefined)?.id !== scope) throw new Error("Interaction candidate unavailable");
   if (typeof record.authorization_epoch !== "string" || record.authorization_epoch !== epoch()) throw new Error("Interaction authorization epoch changed");
   const source = sourceRef(record.source_ref, scope);
@@ -99,7 +134,11 @@ export async function readInteractionCandidate(store: CraftStore, member: Member
   assertNotRevoked(store, member, scope, source);
   const latest = store.find(kind(member), id);
   if (record.authorization_epoch !== epoch() || !latest || latest.version !== record.version || latest.lifecycle !== "candidate" || (latest.scope as JsonObject | undefined)?.id !== scope) throw new Error("Interaction candidate unavailable");
-  return { id, version: record.version, title: record.title, content: record.content, uncertainty: record.uncertainty,
+  const contentRef = record.content_ref as ContentRef | undefined;
+  const markdown = contentRef ? store.contentStore.readCompatSync(contentRef).body : undefined;
+  return { id, version: record.version, source_ref: source,
+    ...(markdown === undefined ? {} : { markdown, content_digest: contentRef!.digest }), title: record.title, content: record.content, uncertainty: record.uncertainty,
+    ...(Array.isArray(record.related_asset_refs) ? { related_asset_refs: record.related_asset_refs as JsonObject[] } : {}),
     lifecycle: "candidate", confidence: "unverified", routeable: false, execution_authorized: false, provenance: record.provenance === "imported_unverified" ? "imported_unverified" : "model_inferred" };
 }
 

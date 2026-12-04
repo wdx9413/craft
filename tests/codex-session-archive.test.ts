@@ -1885,18 +1885,21 @@ test("batches multiple verified tasks in chronological order with stable identit
 test("backfills goal digests into an existing session index without restarting every poll", async () => {
   const f = await fixture();
   try {
-    await f.writeSession(f.turn("turn-a", "整理依赖升级验证流程"));
+    const turn = f.turn("turn-a", "整理依赖升级验证流程");
+    turn.splice(1, 0, JSON.stringify({ type: "response_item", payload: { type: "message", role: "user",
+      content: [{ type: "input_text", text: "<environment_context>\n<cwd>/test</cwd>\n</environment_context>" }] } }));
+    await f.writeSession(turn);
     await runCodexSessionCollectionOnce({ sessions_root: f.sessions, state_file: f.state });
     const legacy = JSON.parse(await indexText(f.state));
     const source = Object.values(legacy.sources as Record<string, Record<string, unknown>>)[0]!;
-    delete source.task_goal_digest_version;
+    source.task_goal_digest_version = 1;
     for (const task of Object.values(legacy.tasks as Record<string, Record<string, unknown>>)) delete task.task_goal_digest;
     await writeVolatileLearningState(f.state, legacy);
     const backfill = await runCodexSessionCollectionOnce({ sessions_root: f.sessions, state_file: f.state });
     const updated = JSON.parse(await indexText(f.state));
     assert.equal(backfill.sessions_processed, 1);
     assert.equal(Object.values(updated.tasks as Record<string, { task_goal_digest?: string }>)[0]?.task_goal_digest, codexTaskGoalDigest("整理依赖升级验证流程"));
-    assert.equal(Object.values(updated.sources as Record<string, { task_goal_digest_version?: number }>)[0]?.task_goal_digest_version, 1);
+    assert.equal(Object.values(updated.sources as Record<string, { task_goal_digest_version?: number }>)[0]?.task_goal_digest_version, 2);
     assert.equal((await runCodexSessionCollectionOnce({ sessions_root: f.sessions, state_file: f.state })).sessions_processed, 0);
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });

@@ -386,7 +386,7 @@ flowchart LR
 
 ### 12.1 100% 覆盖率仍保留，但分母和断言必须可靠
 
-当前 `coverage-inventory.ts` 只扫描 core/capability/adapters/bin/workbench，不含 `common/`；`include` 用精确字符串集合，不能展开新公共包组中的 `*.ts`；CI 没调用其 `--check`。探针让一个只有 common 源文件、没有覆盖组的输入返回 `complete`。这属于清单门禁缺口，**不能据此说现有 common 测试未执行**。[清单算法](../../scripts/coverage/coverage-inventory.ts)、[检查入口](../../scripts/coverage/check-coverage-inventory.ts)、[CI](../../.github/workflows/test.yml)。
+当前 `coverage-inventory.ts` 只扫描 core/capability/adapters/bin/workbench，不含 `common/`；`include` 用精确字符串集合，不能展开新公共包组中的 `*.ts`；CI 没调用其 `--check`。探针让一个只有 common 源文件、没有覆盖组的输入返回 `complete`。这属于清单门禁缺口，**不能据此说现有 common 测试未执行**。[清单算法](../../scripts/coverage/coverage-inventory.ts)、[检查入口](../../scripts/coverage/check-coverage-inventory.ts)、[仓库检查入口](../../package.json)。
 
 另一个需补的恢复合同是评测证明迟到：当前 `EvaluationContract.record` 先收到 mechanism、fixture 的报告后，再补 mechanism 的有效证明会被 `stages cannot move backwards` 阻断。应明确报告和验证两个游标的推进/追补规则；这是当前合同不足，未强行算成新的 Spec 违规。[复现与说明](core-spec-review-2026-10-05.md)。
 

@@ -1,4 +1,5 @@
 import { routeOwnedService } from "../owner-service.ts";
+import type { ContentRef } from "../../infrastructure/content-store.ts";
 import type { CraftService } from "../craft-service.ts";
 import type { JsonObject } from "../../infrastructure/store.ts";
 import type { ComponentName } from "../../component-readiness.ts";
@@ -18,7 +19,7 @@ import { PROJECT_BOUND_EXPERIENCE_TOOLS, PROJECT_EVOLUTION_TOOLS } from "../../m
 import { createSelfEvolutionToolHandlers } from "../../self-evolution/tools.ts";
 import { readInteractionCandidate, revokeInteractionCandidate, listInteractionCandidates } from "../../interaction-candidates.ts";
 import { verifyInsightArchiveSource } from "../../insight-source-verification.ts";
-import { recallInteractionCandidates } from "../../interaction-candidate-recall.ts";
+import { createInteractionRecallReceipt, recallInteractionCandidates } from "../../interaction-candidate-recall.ts";
 import { exportInteractionBundle, importInteractionBundle, interactionBundleScanText } from "../../interaction-portable-bundle.ts";
 import { loadInsightDataSecurityPolicy } from "../../insight-data-security.ts";
 import { authorizeImportedSourceMapping, revokeImportedSourceMapping, verifyInteractionSource } from "../../interaction-source-mapping.ts";
@@ -87,7 +88,7 @@ export function createActionHandlers(service: CraftService, mountedComponent?: C
         context.store.recoverCommittedLearningAuthority(scope);
         return context.store.withLearningEnrollmentAuthority(scope, async () => {
           const candidate = await readInteractionCandidate(owner.store, "memory", scope, bound.candidate_id as string,
-            (source, project) => verifyInteractionSource(context.store, source, project, service.serviceEnvironment), () => interactionEnrollmentEpoch(context.store, scope));
+            (source, project) => verifyInteractionSource(context.store, source, project, service.serviceEnvironment), () => interactionEnrollmentEpoch(context.store, scope), bound.expected_version);
           if ((bindEvolutionProjectArgs(service.store, a, "craft_memory_interaction_candidate_get").scope as JsonObject).id !== scope) throw new Error("Interaction candidate unavailable");
           return { candidate };
         });
@@ -112,7 +113,7 @@ export function createActionHandlers(service: CraftService, mountedComponent?: C
         context.store.recoverCommittedLearningAuthority(scope);
         return context.store.withLearningEnrollmentAuthority(scope, async () => {
           const candidate = await readInteractionCandidate(owner.store, "knowledge", scope, bound.candidate_id as string,
-            (source, project) => verifyInteractionSource(context.store, source, project, service.serviceEnvironment), () => interactionEnrollmentEpoch(context.store, scope));
+            (source, project) => verifyInteractionSource(context.store, source, project, service.serviceEnvironment), () => interactionEnrollmentEpoch(context.store, scope), bound.expected_version);
           if ((bindEvolutionProjectArgs(service.store, a, "craft_knowledge_interaction_candidate_get").scope as JsonObject).id !== scope) throw new Error("Interaction candidate unavailable");
           return { candidate };
         });
@@ -202,13 +203,16 @@ export function createActionHandlers(service: CraftService, mountedComponent?: C
         const scope = (bound.scope as JsonObject).id;
         const resolvedScope = ((result.receipt as JsonObject | undefined)?.scope as JsonObject | undefined)?.id;
         if (typeof scope !== "string" || resolvedScope !== scope) throw new Error("Interaction candidate scope unavailable");
-        const members = Array.isArray(a.members) ? a.members.filter((item): item is string => typeof item === "string") : ["memory", "knowledge"];
+        const members = Array.isArray(a.members) ? a.members.filter((item): item is string => typeof item === "string") : ["memory", "knowledge", "notes"];
         try {
           const recalled = await recallInteractionCandidates(service, scope, String(a.query ?? ""), members, () => {
             if ((bindEvolutionProjectArgs(service.store, a, "craft_context_open").scope as JsonObject).id !== scope) throw new Error("Interaction candidate unavailable");
-          });
+          }, undefined, String(bound.project_root));
           result.interaction_candidates = recalled.candidates;
-          if (recalled.partial) result.interaction_candidates_status = "partial";
+          const interactionReceiptId = createInteractionRecallReceipt(service, result.receipt as JsonObject | null, scope, recalled.candidates);
+          if (interactionReceiptId) result.interaction_receipt_id = interactionReceiptId;
+          if (recalled.processing) result.interaction_candidates_status = "processing";
+          else if (recalled.partial) result.interaction_candidates_status = "partial";
         } catch { result.interaction_candidates_status = "unavailable"; }
         return result;
       },
@@ -401,7 +405,40 @@ export function createActionHandlers(service: CraftService, mountedComponent?: C
       craft_campaign_runner_create: (a) => service.campaignRunnerCreate(a), craft_campaign_runner_claim: (a) => service.campaignRunnerClaim(a), craft_campaign_runner_bind: (a) => service.campaignRunnerBind(a), craft_campaign_runner_advance: (a) => service.campaignRunnerAdvance(a), craft_campaign_runner_get: (a) => service.campaignRunnerGet(a),
       craft_evaluation_model_profile_save: (a) => service.evaluationModelProfileSave(a), craft_evaluation_model_profile_get: (a) => service.evaluationModelProfileGet(a), craft_evaluation_model_profile_list: (a) => service.evaluationModelProfileList(a), craft_evaluation_model_profile_ensure_single: (a) => service.evaluationModelProfileEnsureSingle(a), craft_evaluation_model_ticket_issue: (a) => service.evaluationModelTicketIssue(a), craft_evaluation_model_ticket_list: (a) => service.evaluationModelTicketList(a), craft_evaluation_model_ticket_complete: (a) => service.evaluationModelTicketComplete(a),
       craft_experience_scenario_list: (a) => service.experienceScenarioList(a), craft_experience_scenario_retire: (a) => service.experienceScenarioRetire(a), craft_experience_scenario_migration_propose: (a) => service.experienceScenarioMigrationPropose(a), craft_experience_observe: (a) => service.workflowEvolutionObserve(a), craft_experience_patterns_list: (a) => service.workflowEvolutionObservations(a), craft_experience_procedure_draft: (a) => service.workflowEvolutionPropose(a), craft_experience_procedure_submit: (a) => service.workflowEvolutionProposalSubmit(a), craft_experience_procedure_get: (a) => service.workflowEvolutionProposalGet(a),
-      craft_experience_runbook_capture: (a) => service.experienceRunbookCapture(a), craft_experience_runbook_revoke: (a) => service.experienceRunbookRevoke(a), craft_experience_insight_correct: (a) => service.experienceInsightCorrect(a), craft_experience_procedure_projection_draft: (a) => service.experienceProcedureDraft(a), craft_experience_procedure_gate: (a) => service.experienceProcedureGate(a), craft_experience_procedure_projection_get: (a) => service.experienceProcedureGet(a), craft_experience_procedure_projection_list: (a) => service.experienceProcedureList(a), craft_experience_procedure_skill_export: (a) => service.experienceProcedureSkillExport(a),
+      craft_experience_runbook_capture: (a) => service.experienceRunbookCapture(a), craft_experience_runbook_revoke: (a) => service.experienceRunbookRevoke(a), craft_experience_insight_correct: (a) => service.experienceInsightCorrect(a), craft_experience_procedure_projection_draft: (a) => service.experienceProcedureDraft(a), craft_experience_procedure_gate: (a) => service.experienceProcedureGate(a), craft_experience_procedure_projection_get: async (a) => {
+        if (a.project_binding === undefined || a.release_channel !== undefined) return service.experienceProcedureGet(a);
+        const bound = bindEvolutionProjectArgs(service.store, a, "craft_experience_procedure_projection_get");
+        const scope = (bound.scope as JsonObject).id;
+        const id = bound.procedure_id;
+        if (typeof scope !== "string" || typeof id !== "string") throw new Error("Experience candidate unavailable");
+        const context = service.storageOwner === "context" ? service : service.ownerServices.get("context");
+        const owner = service.storageOwner === "experience" || !service.capabilityOwned ? service : service.ownerServices.get("experience");
+        if (!context || !owner) throw new Error("Experience candidate unavailable");
+        const metadata = owner.store.findMetadata("experience_procedure", id);
+        if (!metadata || metadata.scope !== scope || (a.version !== undefined && a.version !== metadata.version)
+          || !scopeAllows(scopeEnvelope(metadata.scope_envelope, { kind: "project", id: scope.slice("project:".length) }), scopeAccess(a)))
+          throw new Error("Experience candidate unavailable");
+        const current = owner.store.find("experience_procedure", id);
+        const source = current?.source_ref as JsonObject | undefined;
+        if (current?.experience_insight_candidate !== true || source?.kind !== "verified_host_archive") return service.experienceProcedureGet(a);
+        if (current.scope !== scope || current.version !== metadata.version || current.lifecycle !== "candidate"
+          || !context.store.learningEnrollmentAuthority(scope)) throw new Error("Experience candidate unavailable");
+        return context.store.withLearningEnrollmentAuthority(scope, async () => {
+          const epoch = interactionEnrollmentEpoch(context.store, scope);
+          if (!epoch || await verifyInsightArchiveSource(source, scope, service.serviceEnvironment) !== "current")
+            throw new Error("Experience candidate source unavailable");
+          const latest = owner.store.get("experience_procedure", id);
+          if (latest.version !== current.version || latest.lifecycle !== "candidate" || interactionEnrollmentEpoch(context.store, scope) !== epoch
+            || (bindEvolutionProjectArgs(service.store, a, "craft_experience_procedure_projection_get").scope as JsonObject).id !== scope)
+            throw new Error("Experience candidate changed");
+          const ref = latest.content_ref as ContentRef | undefined;
+          if (ref && ref.digest !== latest.content_digest) throw new Error("Experience candidate content digest mismatch");
+          const markdown = ref ? owner.store.contentStore.readCompatSync(ref).body : undefined;
+          return { candidate: { id, version: latest.version, title: latest.title, applies_when: latest.applies_when,
+            insight: latest.insight, uncertainty: latest.uncertainty, source_ref: source, lifecycle: "candidate", executable: false, routeable: false,
+            ...(markdown === undefined ? {} : { markdown, content_digest: ref!.digest }) } };
+        });
+      }, craft_experience_procedure_projection_list: (a) => service.experienceProcedureList(a), craft_experience_procedure_skill_export: (a) => service.experienceProcedureSkillExport(a),
       craft_experience_trace_distill: (a) => service.experienceTraceDistill(a),
       craft_experience_learning_evaluation_dispatch: (a) => service.experienceLearningEvaluationDispatch(a),
       craft_experience_learning_evaluation_dispatch_next: (a) => service.experienceLearningEvaluationDispatchNext(a),
@@ -1040,7 +1077,8 @@ export function createActionHandlers(service: CraftService, mountedComponent?: C
     const handler = handlers[name]!;
     handlers[name] = args => {
       const bound = bindProgramMemoryExperienceArgs(service.store, args);
-      return handler(name === "craft_context_open" && typeof args.project_binding === "string" ? { ...bound, project_binding: args.project_binding } : bound);
+      const needsSourceBinding = name === "craft_context_open" || name === "craft_experience_procedure_projection_get";
+      return handler(needsSourceBinding && typeof args.project_binding === "string" ? { ...bound, project_binding: args.project_binding } : bound);
     };
   }
   return handlers;

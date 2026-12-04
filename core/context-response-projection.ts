@@ -62,6 +62,7 @@ export function compactContextResponse(value: JsonObject): JsonObject {
   };
   if (Array.isArray(value.interaction_candidates)) result.interaction_candidates = value.interaction_candidates;
   if (value.interaction_candidates_status !== undefined) result.interaction_candidates_status = value.interaction_candidates_status;
+  if (value.interaction_receipt_id !== undefined) result.interaction_receipt_id = value.interaction_receipt_id;
   if (Array.isArray(value.host_refs) && value.host_refs.length > 0) result.host_refs = value.host_refs;
   if (value.trace_correlation !== undefined) result.trace_correlation = value.trace_correlation;
   if (value.telemetry_error !== undefined) result.telemetry_error = value.telemetry_error;

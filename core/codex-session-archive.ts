@@ -116,7 +116,7 @@ interface SourceState {
   project_scope_id: string | null;
   active_turn: ActiveTurn | null;
   task_ids: string[];
-  task_goal_digest_version?: 0 | 1;
+  task_goal_digest_version?: 0 | 1 | 2;
   verification_artifact_index_version?: 0 | 1 | 2 | 3;
   verification_collector_version?: 2;
   project_identity_index_version?: 0 | 1;
@@ -134,7 +134,7 @@ interface CollectionState {
   updated_at: string;
 }
 
-type ParsedRecord = { type?: unknown; payload?: unknown };
+type ParsedRecord = { type?: unknown; payload?: unknown; timestamp?: unknown };
 type RecordPayload = Record<string, unknown>;
 
 function hash(value: string | Buffer): string {
@@ -236,6 +236,10 @@ function activeTurn(state: SourceState, turnId: string, offset: number): ActiveT
 
 function retainTask(state: SourceState, task: CodexSessionTaskIndex): void {
   if (!state.task_ids.includes(task.task_id)) state.task_ids.push(task.task_id);
+}
+
+function isCodexEnvironmentEnvelope(content: string): boolean {
+  return /^<environment_context>\r?\n[\s\S]*\r?\n<\/environment_context>$/u.test(content.trim());
 }
 
 function finalizeTurn(sourcePath: string, state: SourceState, tasks: Record<string, CodexSessionTaskIndex>, partitions: CollectionState["session_partitions"], versions: CollectionState["session_split_versions"], turn: ActiveTurn,
@@ -367,7 +371,9 @@ function updateTurn(record: ParsedRecord | null, line: Buffer, offset: number, s
 
   if (recordType === "event_msg" && payloadType === "task_complete") {
     turn.status = "completed";
-    turn.completed_at = typeof payload.completed_at === "string" ? payload.completed_at : null;
+    const timestamp = typeof payload.completed_at === "string" ? payload.completed_at : record.timestamp;
+    turn.completed_at = typeof timestamp === "string" && Number.isFinite(Date.parse(timestamp))
+      ? timestamp : null;
     turn.verification_artifacts = verification.collector.finish();
     finalizeTurn(sourcePath, state, tasks, partitions, versions, turn, archived);
     state.active_turn = null;
@@ -378,8 +384,11 @@ function updateTurn(record: ParsedRecord | null, line: Buffer, offset: number, s
     state.active_turn = null;
   } else if (recordType === "response_item") {
     if (payloadType === "message" && payload.role === "user") {
-      turn.user_input_seen = true;
-      if (!turn.task_goal_digest) turn.task_goal_digest = codexTaskGoalDigest(messageText(payload.content));
+      const goal = messageText(payload.content);
+      if (!isCodexEnvironmentEnvelope(goal)) {
+        turn.user_input_seen = true;
+        if (!turn.task_goal_digest) turn.task_goal_digest = codexTaskGoalDigest(goal);
+      }
     }
     if (payloadType === "message" && payload.role === "assistant" && payload.phase === "final_answer") turn.assistant_final_seen = true;
     if (payloadType === "function_call" || payloadType === "custom_tool_call") turn.tool_call_count++;
@@ -407,7 +416,7 @@ function validateState(value: unknown, now: string): CollectionState {
       || source.session_id !== null && typeof source.session_id !== "string"
       || source.project_scope_id !== null && typeof source.project_scope_id !== "string"
       || source.active_turn !== null && !object(source.active_turn)
-      || source.task_goal_digest_version !== undefined && source.task_goal_digest_version !== 0 && source.task_goal_digest_version !== 1
+      || source.task_goal_digest_version !== undefined && source.task_goal_digest_version !== 0 && source.task_goal_digest_version !== 1 && source.task_goal_digest_version !== 2
       || source.verification_artifact_index_version !== undefined && ![0, 1, 2, 3].includes(Number(source.verification_artifact_index_version))
       || source.verification_collector_version !== undefined && source.verification_collector_version !== 2
       || source.project_identity_index_version !== undefined && source.project_identity_index_version !== 0 && source.project_identity_index_version !== 1
@@ -849,7 +858,7 @@ async function collectCodexSessions(options: CodexSessionCollectionOptions, env:
       return task !== undefined && !availableSources.has(sourceKey(task.source_path, task.source_root === "archived_sessions"));
     });
     if (prior && !prior.force_recheck && !relocated && prior.size === info.size && prior.mtime_ms === info.mtimeMs && sourceComplete(prior)
-      && prior.task_goal_digest_version === 1 && prior.verification_artifact_index_version === 3 && prior.project_identity_index_version === 1) continue;
+      && prior.task_goal_digest_version === 2 && prior.verification_artifact_index_version === 3 && prior.project_identity_index_version === 1) continue;
     if (prior?.archive_replay_limit_exceeded && prior.size === info.size && prior.mtime_ms === info.mtimeMs) continue;
     let archiveDigest: string | undefined;
     try { archiveDigest = isCompressedSession(path) && info.size <= MAX_ARCHIVE_SESSION_COMPRESSED_BYTES ? await digestCompressedSession(path) : undefined; }
@@ -878,7 +887,7 @@ async function collectCodexSessions(options: CodexSessionCollectionOptions, env:
       || compressedSource && (candidate.size !== previous.size || candidate.mtimeMs !== previous.mtime_ms)
       || compressedSource && previous.archive_digest !== undefined && candidate.archiveDigest !== previous.archive_digest
       || candidate.size < previous.size || candidate.size === previous.size && candidate.mtimeMs !== previous.mtime_ms);
-    const backfillTaskGoalDigests = previous !== null && previous.task_goal_digest_version === undefined && !sourceChanged;
+    const backfillTaskGoalDigests = previous !== null && (previous.task_goal_digest_version === undefined || previous.task_goal_digest_version === 1) && !sourceChanged;
     const backfillVerificationArtifacts = previous !== null && previous.verification_artifact_index_version !== 3 && !sourceChanged;
     const backfillProjectIdentity = previous !== null && previous.project_identity_index_version === undefined && !sourceChanged;
     const restartVerificationBackfill = backfillVerificationArtifacts && (sourceComplete(previous)
@@ -886,7 +895,7 @@ async function collectCodexSessions(options: CodexSessionCollectionOptions, env:
     const shouldRestart = sourceChanged || backfillTaskGoalDigests || restartVerificationBackfill || backfillProjectIdentity || candidate.relocated;
     const current: SourceState = shouldRestart || !previous
       ? { size: candidate.size, mtime_ms: candidate.mtimeMs, processed_bytes: 0, ...(compressedSource ? { compressed: true as const, archive_digest: candidate.archiveDigest, decompressed_work_bytes: 0 } : {}), session_id: null, project_scope_id: null, active_turn: null, task_ids: [],
-        task_goal_digest_version: backfillTaskGoalDigests ? 0 : 1,
+        task_goal_digest_version: 0,
         verification_artifact_index_version: 0, verification_collector_version: 2, project_identity_index_version: 0 }
       : { ...previous, size: candidate.size, mtime_ms: candidate.mtimeMs,
         ...(compressedSource ? { compressed: true as const } : {}),
@@ -940,7 +949,7 @@ async function collectCodexSessions(options: CodexSessionCollectionOptions, env:
     if (chunk.complete) current.complete = true;
     else delete current.complete;
     const sourceFinished = compressedSource ? chunk.complete === true : current.processed_bytes >= candidate.size;
-    if (sourceFinished) current.task_goal_digest_version = 1;
+    if (sourceFinished) current.task_goal_digest_version = 2;
     if (sourceFinished) current.verification_artifact_index_version = 3;
     if (sourceFinished) current.project_identity_index_version = 1;
     if (chunk.bytes.length === 0 && nextOffset === oldOffset && oldOffset < candidate.size) {
@@ -973,7 +982,7 @@ async function collectCodexSessions(options: CodexSessionCollectionOptions, env:
   const remaining = candidates.filter(candidate => {
     const source = state.sources[candidate.key];
     return !source || source.size !== candidate.size || source.mtime_ms !== candidate.mtimeMs
-      || !sourceComplete(source) && source.archive_replay_limit_exceeded !== true || source.task_goal_digest_version !== 1
+      || !sourceComplete(source) && source.archive_replay_limit_exceeded !== true || source.task_goal_digest_version !== 2
       || source.verification_artifact_index_version !== 3 || source.project_identity_index_version !== 1;
   }).length;
   const indexedSourcesNotDiscovered = Object.keys(state.sources).filter(key => !availableSources.has(key));
@@ -1569,7 +1578,7 @@ async function readCodexTaskExcerpt(taskIdValue: unknown, options: CodexSessionT
     }
     if (record?.type !== "response_item" || !payload || payload.type !== "message") continue;
     const content = messageText(payload.content);
-    if (payload.role === "user" && !firstUserSeen) {
+    if (payload.role === "user" && !firstUserSeen && !isCodexEnvironmentEnvelope(content)) {
       firstUserSeen = true;
       explicitContinuation = candidate && isExplicitContinuation(content);
       if (candidate) explicitSourceRefs = [...content.matchAll(/\b(task_id|session_id)\s*[:=]\s*([A-Za-z0-9._:-]{1,192})\b/gu)]

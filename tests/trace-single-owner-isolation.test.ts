@@ -164,7 +164,7 @@ test("global Trace query reports a missing archive while an exact query fails", 
     const partialStore = store as typeof store & { listTraceRecordsManyPartial: (kinds: string[], limit: number) => unknown };
     const scan = partialStore.listTraceRecordsManyPartial;
     partialStore.listTraceRecordsManyPartial = (() => ({ records: { trace_event: [], trace_archive: undefined }, possibly_truncated: {},
-      incomplete: false, omitted_project_count: 0, omitted_projects: [] })) as typeof partialStore.listTraceRecordsManyPartial;
+      incomplete: false, omitted_project_count: 0, omitted_projects: [] })) as unknown as typeof partialStore.listTraceRecordsManyPartial;
     try { assert.equal(kernel.query({ task_id: "task" }).count, 0); }
     finally { partialStore.listTraceRecordsManyPartial = scan; }
   } finally { store.close(); await rm(root, { recursive: true, force: true }); }

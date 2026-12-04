@@ -33,6 +33,16 @@ test("compact Context response preserves selected evidence and stable provenance
   assert.equal(JSON.stringify(result).includes("/other/project"), false);
 });
 
+test("compact Context response keeps conflict diagnostics and interaction receipt feedback identity", () => {
+  const result = compactContextResponse({
+    contributions: [{ member: "experience", diagnostics: { partial: true, partial_reason: "insight_conflict_scan_limit" }, items: [] }],
+    interaction_candidates: [], interaction_candidates_status: "processing", interaction_receipt_id: "context_interaction_receipt_exact",
+  });
+  assert.deepEqual(result.contributions, [{ member: "experience", partial: true, partial_reason: "insight_conflict_scan_limit", item_count: 0, items: [] }]);
+  assert.equal(result.interaction_candidates_status, "processing");
+  assert.equal(result.interaction_receipt_id, "context_interaction_receipt_exact");
+});
+
 test("compact Context response keeps only the safe Knowledge discovery failure category", () => {
   const result = compactContextResponse({ knowledge_source_discovery: {
     status: "unavailable", reason: "project_source_discovery_failed", failure_code: "STORAGE_BUSY",

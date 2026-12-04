@@ -1,7 +1,7 @@
 import { loadInsightDataSecurityPolicy } from "./insight-data-security.ts";
 import { stableDigest } from "../../core/digest.ts";
 import { randomUUID, createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { registeredLearningProjectScopes, interactionEnrollmentEpoch } from "../../core/evolution-project-binding.ts";
@@ -10,6 +10,49 @@ import { openCapabilityService } from "../../core/interfaces/mcp/runtime.ts";
 import { presentStorageOwners } from "../../core/infrastructure/owned-catalog.ts";
 import { craftPaths, dataRoot } from "../../core/infrastructure/paths.ts";
 import type { JsonObject } from "../../core/infrastructure/store.ts";
+import { projectGovernancePath, FileGovernanceStore } from "../../core/self-evolution/storage.ts";
+import { registerWorldEntity } from "../../core/self-evolution/world-model.ts";
+import { createNote } from "../../core/self-evolution/notes-subject.ts";
+
+export async function verifiedKnowledgeTopicRef(query: string, scope: string,
+  search: (args: JsonObject) => Promise<JsonObject>, get: (args: JsonObject) => JsonObject): Promise<JsonObject | null> {
+  if (!query.trim() || query.length > 1_200 || !/^project:[a-f0-9]{64}$/u.test(scope)) return null;
+  const searchResult = await search({ query, limit: 5, max_chars: 1_200, scope_kind: "project", scope_id: scope.slice("project:".length) });
+  const hits = Array.isArray(searchResult.hits) ? searchResult.hits as JsonObject[] : [];
+  if (Number(searchResult.omitted_count ?? 0) !== 0 || hits.length !== 1) return null;
+  const hit = hits[0]!;
+  if (hit.status !== "reviewed" || typeof hit.claim_id !== "string" || !Number.isSafeInteger(hit.claim_version)
+    || typeof hit.content_digest !== "string" || !/^sha256:[a-f0-9]{64}$/u.test(hit.content_digest)) return null;
+  const result = get({ claim_id: hit.claim_id, version: hit.claim_version, scope_kind: "project", scope_id: scope.slice("project:".length) });
+  const claim = result.claim as JsonObject | undefined;
+  if (!claim || claim.id !== hit.claim_id || claim.version !== hit.claim_version || claim.status !== "reviewed"
+    || claim.content_digest !== hit.content_digest || typeof claim.content !== "string"
+    || stableDigest(claim.content) !== hit.content_digest || typeof claim.title !== "string"
+    || (claim.scope !== scope && stableDigest(claim.scope) !== stableDigest({ kind: "project", id: scope }))) return null;
+  return { member: "knowledge", id: hit.claim_id, version: hit.claim_version, digest: hit.content_digest,
+    summary_digest: stableDigest(claim.content), scope: { kind: "project", id: scope }, status: "reviewed", title: claim.title.slice(0, 160) };
+}
+
+function boundedWorldNoteIdentity(value: unknown, kind: string, name: string): JsonObject {
+  const fields: Record<string, readonly string[]> = {
+    system: ["system_id", "source_platform", "resource_id", "environment"],
+    cluster: ["source_platform", "resource_id", "environment"],
+    endpoint: ["surface_id", "path", "endpoint_family", "method"],
+  };
+  if (value === undefined) return { name };
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("LearningWorldNotesInvalid");
+  const identity = value as JsonObject;
+  const allowed = fields[kind] ?? [];
+  if (Object.keys(identity).length > 4 || Object.keys(identity).some(key => !allowed.includes(key))) throw new Error("LearningWorldNotesInvalid");
+  const result: JsonObject = {};
+  for (const [key, item] of Object.entries(identity)) {
+    if (typeof item === "string") {
+      if (!item.trim() || item.length > 300 || /(?:https?:\/\/|\b(?:api[_-]?key|authorization|cookie|password|secret|token)\s*[:=])/iu.test(item)) throw new Error("LearningWorldNotesInvalid");
+    } else if (typeof item !== "number" || !Number.isFinite(item)) throw new Error("LearningWorldNotesInvalid");
+    result[key] = item;
+  }
+  return Object.keys(result).length ? result : { name };
+}
 
 export function learningOwnerFailureKind(error: unknown): string {
   if (!(error instanceof Error)) return "Error";
@@ -66,6 +109,19 @@ export async function openOwnedLearningClients(env: NodeJS.ProcessEnv = process.
     const activeLearningScopes = (store: Awaited<ReturnType<typeof openCapabilityService>>["store"]): JsonObject[] =>
       registeredLearningProjectScopes(store).filter(scope => !store.list("context_learning_enrollment", 1, item =>
         stableDigest(item.scope) === stableDigest(scope) && (item.status === "disabled" || item.status === "revoked")).length);
+    const registeredProjectRoot = (service: Awaited<ReturnType<typeof openCapabilityService>>["service"], scope: JsonObject): string | undefined => {
+      const aliases = service.store.list("scope_alias", 1_000, item => item.alias_kind === "path" && item.status === "active"
+        && stableDigest(item.scope) === stableDigest(scope) && typeof item.alias === "string" && item.alias_digest === stableDigest(item.alias), false);
+      const roots = new Set<string>();
+      for (const alias of aliases) {
+        try {
+          const root = realpathSync(String(alias.alias));
+          const identity = service.scopeIdentityResolveProject({ project_root: root }).identity as JsonObject | undefined;
+          if (((identity?.canonical_scope as JsonObject | undefined)?.id) === scope.id) roots.add(root);
+        } catch { /* Stale paths do not grant project storage access. */ }
+      }
+      return roots.size === 1 ? [...roots][0] : undefined;
+    };
     const forOwner = (fallback: string) => ({ async call(name: string, args: JsonObject = {}): Promise<JsonObject> {
       const owner = name.startsWith("craft_trace_") ? "runtime" : name.startsWith("craft_evaluation_contract_") ? "eval"
         : name === "craft_memory_promotion_run" ? "memory" : name === "craft_notes_qualification_run" ? "notes"
@@ -105,6 +161,62 @@ export async function openOwnedLearningClients(env: NodeJS.ProcessEnv = process.
           return saveConflictClue(experience.store, scope, proposal, batch.candidates, verify, authorize);
         });
       }
+      if (name === "craft_learning_world_notes_capture_internal") {
+        const context = runtimes.get("context")?.service;
+        const scope = typeof args.scope === "string" ? args.scope : "";
+        const source = args.source_ref as JsonObject | undefined;
+        const observations = args.observations;
+        if (!context || !/^project:[a-f0-9]{64}$/u.test(scope) || !activeLearningScopes(context.store).some(item => item.id === scope)) throw new Error("LearningProjectScopeForbidden");
+        if (!source || source.kind !== "verified_host_archive" || source.project_scope_id !== scope || typeof source.task_id !== "string"
+          || typeof source.session_id !== "string" || typeof source.turn_id !== "string" || !/^sha256:[a-f0-9]{64}$/u.test(String(source.source_digest))) throw new Error("LearningSourceInvalid");
+        if (!Array.isArray(observations) || observations.length > 3) throw new Error("LearningWorldNotesInvalid");
+        const policy = loadInsightDataSecurityPolicy(env);
+        if (!policy || policy.digest !== args.policy_digest || !policy.allows(JSON.stringify(observations))) throw new Error("InsightDataSecPolicyUnavailable");
+        const { verifyInsightArchiveSource } = await import("../../core/insight-source-verification.ts");
+        const { normalizeScope } = await import("../../core/self-evolution/world-model.ts");
+        return context.store.withLearningEnrollmentAuthority(scope, async () => {
+          const generation = interactionEnrollmentEpoch(context.store, scope);
+          const sourceItems = [source, ...(Array.isArray(source.related_sources) ? source.related_sources as JsonObject[] : [])];
+          if (sourceItems.length > 5 || sourceItems.some(item => item.kind !== "verified_host_archive" || item.project_scope_id !== scope
+            || typeof item.task_id !== "string" || typeof item.session_id !== "string" || typeof item.turn_id !== "string"
+            || !/^sha256:[a-f0-9]{64}$/u.test(String(item.source_digest)))) throw new Error("LearningSourceInvalid");
+          const verifyAllSources = async () => {
+            for (const item of sourceItems) if (await verifyInsightArchiveSource(item, scope, env) !== "current") return false;
+            return true;
+          };
+          if (!generation || generation !== args.generation || !await verifyAllSources()) throw new Error("LearningSourceChanged");
+          if (typeof args.project_root !== "string") return { observations: observations.map(() => ({ status: "skipped_project_root_unavailable" })), raw_content_stored: false };
+          const projectIdentity = context.scopeIdentityResolveProject({ project_root: args.project_root }).identity as JsonObject | undefined;
+          if (((projectIdentity?.canonical_scope as JsonObject | undefined)?.id) !== scope) throw new Error("LearningProjectRootScopeMismatch");
+          const projectRoot = realpathSync(args.project_root);
+          const governance = new FileGovernanceStore({ filePath: projectGovernancePath(context.store.paths, projectRoot) });
+          const envelope = normalizeScope({ visibility: "project", project_ids: [scope] });
+          const saved = [];
+          for (const raw of observations) {
+            if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("LearningWorldNotesInvalid");
+            const observation = raw as JsonObject;
+            if (!(["system", "cluster", "endpoint"] as unknown[]).includes(observation.kind)
+              || typeof observation.name !== "string" || observation.name.length > 160
+              || typeof observation.text !== "string" || observation.text.length > 500
+              || !observation.name.trim() || !observation.text.trim()) throw new Error("LearningWorldNotesInvalid");
+            const identity = boundedWorldNoteIdentity(observation.identity, String(observation.kind), observation.name);
+            if (observation.kind === "endpoint" && (typeof identity.surface_id !== "string"
+              || typeof identity.path !== "string" && typeof identity.endpoint_family !== "string")) {
+              saved.push({ kind: "endpoint", status: "skipped_identity_incomplete" });
+              continue;
+            }
+            const entity = registerWorldEntity(governance, { kind: observation.kind as "system" | "cluster" | "endpoint", name: observation.name,
+              identity: { ...identity, source_ref: source.source_digest }, scope_envelope: envelope, attributes: observation.kind === "system" && typeof observation.summary === "string"
+                ? { summary: observation.summary.slice(0, 500) } : {}, status: "candidate" });
+            const note = createNote(governance, { subject_type: observation.kind as "system" | "cluster" | "endpoint", subject_ref: entity.id,
+              scope_envelope: envelope, text: observation.text, source_refs: [source], status: "observed" });
+            saved.push({ entity_id: entity.id, entity_version: entity.version, note_id: note.id, note_version: note.version });
+          }
+          if (interactionEnrollmentEpoch(context.store, scope) !== generation || loadInsightDataSecurityPolicy(env)?.digest !== policy.digest
+            || !await verifyAllSources()) throw new Error("LearningAuthorizationChanged");
+          return { observations: saved, raw_content_stored: false };
+        });
+      }
       if (name === "craft_interaction_candidate_capture_internal") {
         const member = args.member, context = runtimes.get("context")?.service;
         const scope = typeof args.scope === "string" ? args.scope : "";
@@ -123,7 +235,17 @@ export async function openOwnedLearningClients(env: NodeJS.ProcessEnv = process.
           if (!epoch || args.generation !== epoch) throw new Error("LearningAuthorizationChanged");
           const authorize = () => { if (interactionEnrollmentEpoch(context.store, scope) !== epoch || loadInsightDataSecurityPolicy(env)?.digest !== policy.digest) throw new Error("LearningAuthorizationChanged"); };
           try {
-            const saved = await saveInteractionCandidate(target.store, member, { ...args, authorization_epoch: epoch }, async (source, project) => {
+            let relatedAssetRefs: JsonObject[] = [];
+            if (member === "knowledge" && typeof args.title === "string") {
+              try {
+                const topic = [args.title, args.content].filter((value): value is string => typeof value === "string").join(" ").slice(0, 1_200);
+                const ref = await verifiedKnowledgeTopicRef(topic, scope,
+                  searchArgs => target.knowledgeSearchScoped(searchArgs), getArgs => target.knowledgeClaimGet(getArgs));
+                if (ref) relatedAssetRefs = [ref];
+              } catch { /* Optional formal-asset linkage never blocks the scoped candidate save. */ }
+            }
+            authorize();
+            const saved = await saveInteractionCandidate(target.store, member, { ...args, related_asset_refs: relatedAssetRefs, authorization_epoch: epoch }, async (source, project) => {
               const result = await verifyInsightArchiveSource(source, project, env); authorize(); return result;
             }, authorize);
             authorize(); return { candidate: saved, raw_content_stored: false };
@@ -205,8 +327,13 @@ export async function openOwnedLearningClients(env: NodeJS.ProcessEnv = process.
         const scopes = activeLearningScopes(context.store).flatMap(scope => {
           try {
             context.store.prepareLearningEnrollmentAuthority(String(scope.id));
-            const generation = interactionEnrollmentEpoch(context.store, String(scope.id));
-            if (generation) return [{ ...scope, authorization_generation: generation }];
+              const generation = interactionEnrollmentEpoch(context.store, String(scope.id));
+            if (generation) {
+              const enrollment = context.store.find("context_learning_enrollment", `context_learning_enrollment_${stableDigest(scope).slice(-24)}`);
+              const projectRoot = registeredProjectRoot(context, scope);
+              return [{ ...scope, authorization_generation: generation, enrolled_at: enrollment?.created_at,
+                ...(projectRoot ? { project_root: projectRoot } : {}) }];
+            }
           } catch { /* A single unavailable project must not block others. */ }
           unavailable++; return [];
         });

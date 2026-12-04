@@ -191,10 +191,10 @@ try {
     }
     const memoryOwner = service.ownerServices.get("memory");
     assert(memoryOwner, "Memory owner must be available for its packaged asynchronous worker");
-    // Archive inline, then let the packaged Context worker consume every pending Memory intent.
+    // Keep source sessions available for recovery, then let the packaged Context worker consume pending Memory intents.
     for (const sessionId of memorySessions) {
       callPackagedMemoryHook(dataRoot, { hook_event_name: "SessionEnd", cwd: projectRoot, session_id: sessionId });
-      assert(memoryOwner.memoryGovernance.ledger.files.isSessionArchived(sessionId), "SessionEnd must persist Memory archive state");
+      assert(!memoryOwner.memoryGovernance.ledger.files.isSessionArchived(sessionId), "SessionEnd must preserve Memory sources for explicit reconciliation");
     }
     const scenarioDirectory = join(ensureProjectStorageDirectory(paths, projectRoot), "experience");
     await mkdir(scenarioDirectory, { recursive: true });

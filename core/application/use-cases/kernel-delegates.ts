@@ -1,4 +1,5 @@
 import type { CraftService } from "../craft-service.ts";
+import { assertUserMemoryWriteAuthorized, bindUserMemoryAccess } from "../../user-memory-scope.ts";
 import type { JsonObject } from "../../infrastructure/store.ts";
 import { installKnowledgeMemoryMethods } from "./knowledge-memory.ts";
 import { installKnowledgeRelationMethods } from "./knowledge-relation.ts";
@@ -254,11 +255,27 @@ export function installKernelDelegateMethods(serviceClass: typeof CraftService):
   serviceClass.prototype.knowledgeCandidatePublish = function (args) { return this.legacyKnowledgeMigrationPublish(args); };
   serviceClass.prototype.knowledgeCandidateRetract = function (args) { return this.legacyKnowledgeMigrationRetract(args); };
   serviceClass.prototype.knowledgeMigrationFailureReport = function (args) { return this.legacyKnowledgeMigrationFailureReport(args); };
-  serviceClass.prototype.memoryCandidatePropose = function (args) { return this.memoryGovernance.propose(hostSessionMemoryArgs(args, this.store)); };
+  serviceClass.prototype.memoryCandidatePropose = function (args) {
+    const bound = bindUserMemoryAccess(this.serviceEnvironment, args);
+    assertUserMemoryWriteAuthorized(this.serviceEnvironment, bound);
+    return this.memoryGovernance.propose(hostSessionMemoryArgs(bound, this.store));
+  };
   serviceClass.prototype.memoryPolicySave = function (args) { return this.memoryGovernance.policySave(args); };
   serviceClass.prototype.memoryPolicyGet = function (args = {}) { return this.memoryGovernance.policyGet(args); };
-  serviceClass.prototype.memoryCandidateReview = function (args) { return this.memoryGovernance.review(args); };
-  serviceClass.prototype.memoryLedgerRememberApproved = function (args) { return this.memoryGovernance.remember(args); };
+  serviceClass.prototype.memoryCandidateReview = function (args) {
+    const candidate = this.store.get("memory_candidate", String(args.candidate_id));
+    const bound = bindUserMemoryAccess(this.serviceEnvironment, { ...args, scope_kind: (candidate.scope as JsonObject).kind, scope_id: (candidate.scope as JsonObject).id });
+    if ((candidate.scope as JsonObject).kind === "user" && bound.user_scope_id !== (candidate.scope as JsonObject).id) throw new Error("User Memory review requires the configured owner scope");
+    return this.memoryGovernance.review(bound);
+  };
+  serviceClass.prototype.memoryLedgerRememberApproved = function (args) {
+    const candidate = this.store.get("memory_candidate", String(args.candidate_id));
+    const scope = candidate.scope as JsonObject;
+    const bound = bindUserMemoryAccess(this.serviceEnvironment, { ...args, scope_kind: scope.kind, scope_id: scope.id, scope_envelope: candidate.scope_envelope });
+    if (scope.kind === "user" && bound.user_scope_id !== scope.id) throw new Error("User Memory commit requires the configured owner scope");
+    assertUserMemoryWriteAuthorized(this.serviceEnvironment, bound);
+    return this.memoryGovernance.remember(bound);
+  };
   serviceClass.prototype.memoryConflictList = function (args = {}) { return this.memoryGovernance.listConflicts(hostSessionMemoryArgs(args, this.store)); };
   serviceClass.prototype.memoryConflictResolve = function (args) { return this.memoryGovernance.resolveConflict(hostSessionMemoryArgs(args, this.store)); };
   serviceClass.prototype.memoryExpirySweep = function (args = {}) { return this.memoryGovernance.expirySweep(args); };

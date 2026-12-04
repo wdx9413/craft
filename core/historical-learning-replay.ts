@@ -108,16 +108,39 @@ function replayRunId(value: unknown): string {
   return value;
 }
 
-/** Replay only indexed task spans from the fixed allowlist; transcript prose never enters the durable receipt. */
-export async function captureHistoricalReplayBatch(replayRunIdValue: unknown, deps: HistoricalReplayDependencies): Promise<JsonObject> {
-  const runId = replayRunId(replayRunIdValue);
-  if (new Set(deps.owners.map(owner => owner.owner)).size !== deps.owners.length) throw new Error("historical replay owners must be unique");
-  const batch = await deps.listTasks();
+async function selectedReplayTasks(listTasks: HistoricalReplayDependencies["listTasks"]): Promise<JsonObject[]> {
+  const batch = await listTasks();
   const indexed = Array.isArray(batch.tasks) ? batch.tasks.filter((value): value is JsonObject => Boolean(value && typeof value === "object" && !Array.isArray(value))) : [];
-  const selected = indexed.filter(task => task.dataset_partition === "candidate_generation"
+  return indexed.filter(task => task.dataset_partition === "candidate_generation"
     && APPROVED_HISTORICAL_REPLAY_SESSIONS.includes(String(task.session_id) as typeof APPROVED_HISTORICAL_REPLAY_SESSIONS[number]))
     .sort((left, right) => String(left.task_id).localeCompare(String(right.task_id)));
+}
+
+export async function previewHistoricalReplayCapture(deps: Pick<HistoricalReplayDependencies, "listTasks" | "readExcerpt" | "resolveEvidence" | "owners">): Promise<JsonObject> {
+  const selected = await selectedReplayTasks(deps.listTasks);
+  const tasks = [];
+  for (const task of selected) {
+    let eligible = false;
+    try {
+      const excerpt = await deps.readExcerpt(requiredText(task.task_id, "task_id"));
+      createHistoricalSourceLineage("preview-only", task, excerpt, deps.resolveEvidence);
+      eligible = true;
+    } catch { /* Preview only reports eligibility and never exposes transcript content. */ }
+    tasks.push({ ...taskIdentity(task), completed_at: task.completed_at ?? null, eligible });
+  }
+  return { source_batch_digest: stableDigest(selected.map(taskIdentity)), task_count: tasks.length, tasks,
+    eligible_task_count: tasks.filter(task => task.eligible).length, planned_owners: deps.owners.map(owner => owner.owner),
+    expected_output: "candidate_or_skip_per_eligible_task_and_owner", content_free: true };
+}
+
+/** Replay only indexed task spans from the fixed allowlist; transcript prose never enters the durable receipt. */
+export async function captureHistoricalReplayBatch(replayRunIdValue: unknown, deps: HistoricalReplayDependencies, expectedSourceDigest?: string): Promise<JsonObject> {
+  const runId = replayRunId(replayRunIdValue);
+  if (new Set(deps.owners.map(owner => owner.owner)).size !== deps.owners.length) throw new Error("historical replay owners must be unique");
+  const selected = await selectedReplayTasks(deps.listTasks);
   const sourceBatchDigest = stableDigest(selected.map(taskIdentity));
+  if (expectedSourceDigest !== undefined && expectedSourceDigest !== sourceBatchDigest)
+    throw new Error("Historical replay source batch changed; preview again");
   const runKey = `historical_replay_${runId}`;
   const existing = deps.store.find("historical_learning_replay_run", runKey);
   if (existing && (existing.source_batch_digest !== sourceBatchDigest || existing.replay_run_id !== runId))

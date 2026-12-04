@@ -163,6 +163,9 @@ async function main(): Promise<void> {
           await bridge.handle(component, { ...completion, hook_event_name: "Stop" });
       }
       output = await bridge.handle(component, input);
+      if ((event === "Stop" || event === "PreCompact") && process.argv[1]) {
+        launchMemoryArchiveWorker(process.argv[1], store.paths.root);
+      }
     }
     finally { handlerMs = performance.now() - handlerStarted; }
     const outputStarted = performance.now();

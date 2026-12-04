@@ -238,7 +238,9 @@ test("unratedFeedbackDoesNotCountAsEffect", async () => {
   const evidence = service.evidenceRecord({ source_type: "program", confidence: "confirmed", claim: "Synthetic usage verified",
     metadata: { context_receipt_id: receipt.id, verdict: "passed" } });
   const input = { receipt_id: receipt.id, outcome: "unrated", turn_outcome: "passed", asset_refs: [ref], evidence_ids: [evidence.id] };
-  assert.throws(() => service.contextResolutionFeedback({ ...input, usage_stage: "used" }), /require shown usage/u);
+  const used = service.contextResolutionFeedback({ ...input, usage_stage: "used" });
+  assert.equal(((used.feedback as JsonObject).usage_stage), "used");
+  assert.equal(((used.feedback as JsonObject).outcome), "unrated");
   const result = service.contextResolutionFeedback({ ...input, usage_stage: "shown" });
   const feedback = result.feedback as JsonObject;
   assert.equal(feedback.receipt_id, receipt.id);
@@ -253,7 +255,7 @@ test("unratedFeedbackDoesNotCountAsEffect", async () => {
   const currentRelease = service.experienceProcedureGet({ procedure_id: procedure.id, release_channel: "current" });
   assert.deepEqual(currentRelease.procedure, procedure);
   const history = service.workbenchExperienceFeedbackHistory({ asset_id: ref.id, member: "experience" });
-  assert.deepEqual(history.counts, { positive: 0, negative: 0, dismissed: 0, events: 1 });
+  assert.deepEqual(history.counts, { positive: 0, negative: 0, dismissed: 0, events: 2 });
   const weights = contextFeedbackWeights(store, "experience", [String(ref.id)]);
   assert.deepEqual(weights.get(String(ref.id)), { weight: 1, penalty: 1, positive: 0, negative: 0 });
 });

@@ -30,6 +30,7 @@ import { sanitizeCodexTaskGoal } from "../codex-task-prose.ts";
 import { validateConcept, mapLegacyKind } from 'craft-common-ontology/validation';
 import { evaluateEvolutionValue } from "../evolution-value-gate.ts";
 import { selfEvolutionLookupForContext } from "../self-evolution/tools.ts";
+import { bindUserMemoryAccess, configuredUserMemoryScope } from "../user-memory-scope.ts";
 import { extractUserStatedOperatingSteps } from '@craft/capability-context';
 import { CRAFT_RELEASE_VERSION } from "../version.ts";
 import { HookSignalSanitizer, nestedText, type HookSignal } from "./codex-hook-signal-sanitizer.ts";
@@ -38,7 +39,7 @@ import { queueHookMaintenance } from "./memory-archive-worker.ts";
 import { bindEvolutionProjectArgs, evolutionHostTurnSource, expireEvolutionProjectBinding, mintEvolutionProjectBinding, registeredLearningProjectScopes } from "../evolution-project-binding.ts";
 import { extractDurableStatements } from "../domains/durable-statements.ts";
 import { CodexHostTraceCapture, isCodexHostTraceToolEvent } from "./codex-host-trace-capture.ts";
-import { recallInteractionCandidates } from "../interaction-candidate-recall.ts";
+import { createInteractionRecallReceipt, recallInteractionCandidates } from "../interaction-candidate-recall.ts";
 import { enqueueToolTraceRetry, hasPendingToolTraceRetry, processExactToolTraceRetry, processToolTraceRetryBatch, retireInactiveToolRetries, toolTraceRetryQueueStats } from "./codex-tool-trace-retry.ts";
 import { CodexExperienceProcedureUsageCapture } from "./codex-experience-procedure-usage.ts";
 export { extractDurableStatements } from "../domains/durable-statements.ts";
@@ -283,13 +284,15 @@ export class HookTurnJournal {
       return this.summarize(input, scope, turn, { ...prior, signals: [...signals, signal] });
     });
   }
-  async bindContextReceipt(input: HookInput, receipt: JsonObject, projectScope?: HookProjectScope | null): Promise<void> {
+  async bindContextReceipt(input: HookInput, receipt: JsonObject, projectScope?: HookProjectScope | null,
+    interactionReceiptId?: string): Promise<void> {
     const scope = projectScope === undefined ? codexProjectScope(input.cwd) : projectScope, turn = text(input.turn_id);
     if (!scope || !turn) return;
     const legacy = await this.find(input, undefined, scope);
     await this.update(input, this.key(input, scope, turn), current => {
       const prior = current ?? legacy;
-      return prior?.closed_at ? null : this.summarize(input, scope, turn, { ...prior, context_receipt_id: receipt.id });
+      return prior?.closed_at ? null : this.summarize(input, scope, turn, { ...prior, context_receipt_id: receipt.id,
+        ...(interactionReceiptId ? { interaction_receipt_id: interactionReceiptId } : {}) });
     });
   }
   async find(input: HookInput, _includePendingSignals?: boolean, projectScope?: HookProjectScope | null): Promise<JsonObject | null> {
@@ -803,10 +806,13 @@ export class CodexHookBridge {
       const sessionId = text(input.session_id);
       if (statement && sessionId) {
         try {
-          const memoryOwner = memoryOwnerForProject(this.service, scope, input.cwd);
           this.service.store.bindSessionStorageHost(sessionId, hookHost(input));
-          const captured = memoryOwner.memoryCaptureUserStatement({ content: statement, kind: "preference", session_id: sessionId, session_host: hookHost(input), session_host_verified: false,
-            scope_kind: "project", scope_id: scope.id, project_scope_id: scope.id, project_root: input.cwd, sensitivity: "internal" });
+          const userScope = configuredUserMemoryScope(this.service.serviceEnvironment);
+          const memoryOwner = userScope ? this.service : memoryOwnerForProject(this.service, scope, input.cwd);
+          const captured = memoryOwner.memoryCaptureUserStatement(userScope
+            ? { content: statement, kind: "preference", session_id: sessionId, scope_kind: "user", scope_id: userScope, user_scope_id: userScope, sensitivity: "internal" }
+            : { content: statement, kind: "preference", session_id: sessionId, session_host: hookHost(input), session_host_verified: false,
+              scope_kind: "project", scope_id: scope.id, project_scope_id: scope.id, project_root: input.cwd, sensitivity: "internal" });
           memoryWritten = captured.auto_committed === true;
           captureSummary = { candidate_id: (captured.candidate as JsonObject | null)?.id ?? null, next_action: captured.next_action,
             ...(statement.length <= 32 ? { captured_fact: statement } : {}),
@@ -818,9 +824,9 @@ export class CodexHookBridge {
         }
       }
     }
-    const resolved = await this.service.contextWorkingSets.resolve({ query: effectiveQuery, session_id: sessionId ?? undefined, session_scope_id: sessionId ?? undefined, session_host: hookHost(input), session_host_verified: false, turn_id: turnId ?? undefined, scope_kind: scope.kind, scope_id: scope.id,
+    const resolved = await this.service.contextWorkingSets.resolve(bindUserMemoryAccess(this.service.serviceEnvironment, { query: effectiveQuery, session_id: sessionId ?? undefined, session_scope_id: sessionId ?? undefined, session_host: hookHost(input), session_host_verified: false, turn_id: turnId ?? undefined, scope_kind: scope.kind, scope_id: scope.id,
       members: [...members], include_global: true,
-      ...(member === "context" && this.issueEvolutionBinding ? { program_memory_scope_id: scope.id } : {}) });
+      ...(member === "context" && this.issueEvolutionBinding ? { program_memory_scope_id: scope.id } : {}) }));
     const items = resolved.items as JsonObject[];
     const contributions = resolved.contributions as JsonObject[];
     const candidates: HookCandidate[] = [
@@ -914,18 +920,31 @@ export class CodexHookBridge {
           const boundArgs = { project_binding: payload.project_binding };
           const binding = bindEvolutionProjectArgs(this.service.store, boundArgs, "craft_context_open");
           if ((binding.scope as JsonObject).id === scope.id) {
-            const recalled = await recallInteractionCandidates(this.service, scope.id, effectiveQuery, [...members], () => {
+            const recalled = await recallInteractionCandidates(this.service, scope.id, effectiveQuery, [...members, "notes"], () => {
               if ((bindEvolutionProjectArgs(this.service.store, boundArgs, "craft_context_open").scope as JsonObject).id !== scope.id) throw new Error("Interaction candidate unavailable");
-            }, 750);
-            const candidates = recalled.candidates.map(item => ({ type: `${String(item.member)}_interaction_candidate`, id: item.id, version: item.version,
+            }, 750, String(binding.project_root));
+            const shownCandidates = [...recalled.candidates];
+            const candidates = shownCandidates.map(item => ({ type: `${String(item.member)}_interaction_candidate`, id: item.id, version: item.version,
               content: String(item.content).slice(0, 180), status: "待验证", executable: false, routeable: false }));
+            const candidateStatus = recalled.processing ? { interaction_candidates_status: "processing" }
+              : recalled.partial ? { interaction_candidates_status: "partial" } : {};
             while (candidates.length) {
-              const addition = JSON.stringify({ ...payload, interaction_candidates: candidates, ...(recalled.partial ? { interaction_candidates_status: "partial" } : {}) });
+              const addition = JSON.stringify({ ...payload, interaction_candidates: candidates, ...candidateStatus });
               if (estimateTokens(addition) <= HOOK_ADDITIONAL_CONTEXT_BUDGET[member]) { response.additionalContext = addition; break; }
               candidates.pop();
+              shownCandidates.pop();
             }
-            if (!candidates.length && recalled.partial) {
-              const partial = JSON.stringify({ ...payload, interaction_candidates_status: "partial" });
+            const interactionReceiptId = createInteractionRecallReceipt(this.service, receipt, scope.id, shownCandidates);
+            if (interactionReceiptId) {
+              payload.interaction_receipt_id = interactionReceiptId;
+              const shown = JSON.stringify({ ...payload, interaction_candidates: candidates, ...candidateStatus });
+              if (estimateTokens(shown) <= HOOK_ADDITIONAL_CONTEXT_BUDGET[member]) {
+                response.additionalContext = shown;
+                if (receipt) await this.journal.bindContextReceipt(input, receipt, scope, interactionReceiptId);
+              }
+            }
+            if (!candidates.length && (recalled.partial || recalled.processing)) {
+              const partial = JSON.stringify({ ...payload, ...candidateStatus });
               if (estimateTokens(partial) <= HOOK_ADDITIONAL_CONTEXT_BUDGET[member]) response.additionalContext = partial;
             }
           }
@@ -1166,8 +1185,18 @@ export class CodexHookBridge {
     const turnOutcome = journal.verification_outcome === "passed" || journal.verification_outcome === "failed"
       ? String(journal.verification_outcome) : "unverified";
     try {
-      this.service.contextResolutionFeedback({ receipt_id: journal.context_receipt_id, outcome: "unrated", usage_stage: "shown",
-        turn_outcome: turnOutcome, feedback_id: `context_hook_observed_${stableDigest({ receipt_id: journal.context_receipt_id, turn_id: journal.turn_id }).slice(-24)}` });
+      const hostUsage = input.context_usage && typeof input.context_usage === "object" && !Array.isArray(input.context_usage)
+        ? input.context_usage as JsonObject : {};
+      const reportedStage = ["selected", "used"].includes(String(hostUsage.usage_stage)) && Array.isArray(hostUsage.asset_refs)
+        && hostUsage.asset_refs.length > 0 && hostUsage.asset_refs.length <= 10 ? String(hostUsage.usage_stage) : "shown";
+      const receiptId = typeof journal.interaction_receipt_id === "string" ? journal.interaction_receipt_id : journal.context_receipt_id;
+      const refs = reportedStage === "shown" ? undefined : hostUsage.asset_refs;
+      const measurement = hostUsage.token_measurement && typeof hostUsage.token_measurement === "object" && !Array.isArray(hostUsage.token_measurement)
+        ? hostUsage.token_measurement as JsonObject : {};
+      const feedbackIdentity = { receipt_id: receiptId, turn_id: journal.turn_id, usage_stage: reportedStage, asset_refs: refs ?? null };
+      this.service.contextResolutionFeedback({ receipt_id: receiptId, outcome: "unrated", usage_stage: reportedStage,
+        ...(refs ? { asset_refs: refs } : {}), ...measurement, turn_outcome: turnOutcome,
+        feedback_id: `context_hook_observed_${stableDigest(feedbackIdentity).slice(-24)}` });
     } catch (error) {
       this.service.store.appendEvent("codex-hook", "codex_hook.failed", { member: "context", event: "Stop",
         error_type: error instanceof Error ? error.name : "Error" });

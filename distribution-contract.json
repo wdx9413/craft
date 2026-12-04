@@ -1,12 +1,12 @@
 {
-  "version": "0.21.13",
+  "version": "0.21.14",
   "products": [
     {
       "name": "craft-context",
       "surface": "component-context-agent",
       "hook_member": "context",
       "category": "Developer Tools",
-      "version": "0.22.10"
+      "version": "0.22.11"
     },
     {
       "name": "craft-datasec",

@@ -61,6 +61,7 @@ import { detectCoordinatorConflicts, resolveCoordinatorDirectory, type Coordinat
 import { canonicalRootPath, verifiedWorkspaceRoot } from "../workspace.ts";
 import { projectPilotTaskResult, reviewPilotResults, type PilotTaskResult } from "../pilot-results.ts";
 import { contextFeedbackWeights } from "../context-feedback-weight.ts";
+import { assertUserMemoryWriteAuthorized, bindUserMemoryAccess } from "../user-memory-scope.ts";
 import { HostPolicyProposalKernel } from "../host-policy-proposal.ts";
 import { ontologyClassificationGet, ontologyClassificationRecord, ontologyVersionRegister } from "../ontology-classification.ts";
 import { ontologyClassificationGetActive, ontologyClassificationProjectionBuild } from "../ontology-classification-projection.ts";
@@ -129,7 +130,7 @@ import { scopeEnvelope, scopeFromKey } from "../scope-policy.ts";
 import { InternalActionApprovalBroker, type InternalApprovalPolicy } from "../internal-action-approval.ts";
 import { NativeToolKernel } from "../native-tool-kernel.ts";
 import { DshPluginHostRuntime } from "../dsh-plugin-host-runtime.ts";
-import { applyHistoricalReplayCleanup, captureHistoricalReplayBatch, previewHistoricalReplayCleanup } from "../historical-learning-replay.ts";
+import { applyHistoricalReplayCleanup, captureHistoricalReplayBatch, previewHistoricalReplayCapture, previewHistoricalReplayCleanup } from "../historical-learning-replay.ts";
 import { historicalReplayArchive, historicalReplayOwners, replayEvidenceResolver } from "./coordinators/historical-learning-replay.ts";
 import { createProjectArchive, projectArchiveRestoreRoot, retireProjectArchive, restoreProjectArchive } from "./project-archive.ts";
 import { STORAGE_OWNERS } from "../infrastructure/owned-catalog.ts";
@@ -536,7 +537,15 @@ export class CraftService extends ServiceFoundation {
    * durable storage. The user statement becomes bounded Evidence; automatic
    * acceptance is available only because the user explicitly requested recall.
    */
-  memoryCaptureUserStatement(args: JsonObject): JsonObject { return this.cognitiveWrites.captureUserStatement(args); }
+  memoryCaptureUserStatement(args: JsonObject): JsonObject {
+    const bound = bindUserMemoryAccess(this.serviceEnvironment, args);
+    if (bound.scope_kind === "user" && typeof bound.user_scope_id === "string") {
+      bound.scope_envelope = { applicability: { kind: "user", id: bound.user_scope_id }, custody: { kind: "user", id: bound.user_scope_id },
+        audience: { mode: "private", principal_ids: [bound.user_scope_id] }, purpose: "preference", retention: "long_term" };
+    }
+    if (bound.scope_kind === "user") assertUserMemoryWriteAuthorized(this.serviceEnvironment, bound);
+    return this.cognitiveWrites.captureUserStatement(bound);
+  }
   memoryCaptureProjectCorrection(args: JsonObject): JsonObject { return this.cognitiveWrites.captureProjectCorrection(args); }
   /** Internal Host Hook path for bounded, automatically classified stable facts. */
   memoryCaptureObservedFact(args: JsonObject): JsonObject { return this.cognitiveWrites.captureObservedFact(args); }
@@ -548,7 +557,12 @@ export class CraftService extends ServiceFoundation {
   historicalReplayCapture(args: JsonObject = {}): Promise<JsonObject> {
     const replayRunId = args.replay_run_id === undefined ? randomUUID() : text(args.replay_run_id, "replay_run_id");
     return captureHistoricalReplayBatch(replayRunId, { store: this.store, ...historicalReplayArchive,
-      resolveEvidence: replayEvidenceResolver(this), owners: historicalReplayOwners(this) });
+      resolveEvidence: replayEvidenceResolver(this), owners: historicalReplayOwners(this) },
+    args.expected_source_batch_digest === undefined ? undefined : text(args.expected_source_batch_digest, "expected_source_batch_digest"));
+  }
+  historicalReplayPreview(): Promise<JsonObject> {
+    return previewHistoricalReplayCapture({ ...historicalReplayArchive, resolveEvidence: replayEvidenceResolver(this),
+      owners: historicalReplayOwners(this) });
   }
   historicalReplayCleanupPreview(args: JsonObject): JsonObject {
     return previewHistoricalReplayCleanup(args.replay_run_id, historicalReplayOwners(this));

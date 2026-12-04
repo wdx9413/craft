@@ -96,6 +96,18 @@ test("Hook recall shows bounded unverified candidates backed by a current author
     assert.equal(candidates[0]!.status, "待验证");
     assert.equal(candidates[0]!.executable, false);
     assert.equal(candidates[0]!.routeable, false);
+    assert.equal(typeof payload.interaction_receipt_id, "string");
+    const interactionReceipt = f.store.get("context_interaction_receipt", String(payload.interaction_receipt_id));
+    const exactRefs = interactionReceipt.asset_refs as JsonObject[];
+    await new CodexHookBridge(f.service, undefined, true).handle("context", { cwd: f.root, session_host: "codex", session_id: "recall-live", turn_id: "recall-turn", hook_event_name: "Stop",
+      context_usage: { usage_stage: "used", asset_refs: exactRefs.slice(0, 1) } });
+    const shownFeedback = f.store.list("context_feedback", 20, item => item.receipt_id === payload.interaction_receipt_id)[0];
+    assert.equal(shownFeedback?.usage_stage, "used");
+    const shownRef = (shownFeedback?.asset_refs as JsonObject[])[0]!;
+    const sourceRecord = f.store.get("memory_interaction_candidate", String(candidates[0]!.id));
+    assert.equal(shownRef.member, "memory"); assert.equal(shownRef.id, candidates[0]!.id);
+    assert.equal(shownRef.version, candidates[0]!.version); assert.equal(shownRef.digest, (sourceRecord.content_ref as JsonObject).digest);
+    assert.equal((shownRef.scope as JsonObject).id, scope.id);
     await saveInteractionCandidate(f.store, "knowledge", { scope: scope.id, source_ref: source, authorization_epoch: epoch, title: "服务依赖知识", content: text, uncertainty: "待验证" }, s => verifyInsightArchiveSource(s, scope.id, env));
     const { recallInteractionCandidates } = await import("../core/interaction-candidate-recall.ts");
     const available = await recallInteractionCandidates(f.service, scope.id, "服务依赖检查", ["memory", "knowledge"], () => {});
@@ -104,6 +116,19 @@ test("Hook recall shows bounded unverified candidates backed by a current author
     const limitedPayload = JSON.parse(String(limited.additionalContext)) as JsonObject;
     assert.equal((limitedPayload.interaction_candidates as JsonObject[]).length, 1);
     assert(estimateTokens(String(limited.additionalContext)) <= 400);
+    const { selfEvolutionWorldModel, selfEvolutionNotes } = await import("../core/self-evolution/tools.ts");
+    const worldArgs = { evolution_binding_verified: true, project_root: f.root, scope };
+    const cluster = selfEvolutionWorldModel(f.store.paths, { ...worldArgs, action: "register", kind: "cluster", name: "测试集群",
+      identity: { source_platform: "inventory", resource_id: "cluster-lb-17" } });
+    const note = selfEvolutionNotes(f.store.paths, { ...worldArgs, action: "create", subject_type: "cluster", subject_ref: cluster.id,
+      text: "成员清单待核实", source_refs: [source] });
+    const recallNote = () => recallInteractionCandidates(f.service, scope.id, "测试集群", ["notes"], () => {}, 750, f.root);
+    const notes = (await recallNote()).candidates;
+    assert.equal(notes[0]?.id, note.id);
+    assert.equal(notes[0]?.version, note.version);
+    assert.equal(notes[0]?.confidence, "unverified");
+    selfEvolutionNotes(f.store.paths, { ...worldArgs, action: "revoke", id: note.id, expected_version: note.version, reason: "观察已撤销" });
+    assert.deepEqual((await recallNote()).candidates, []);
     const originalMetadata = f.store.findMetadata.bind(f.store);
     let delayed = false;
     t.mock.method(f.store, "findMetadata", (...args: Parameters<typeof f.store.findMetadata>) => {
@@ -2134,7 +2159,7 @@ test("verified Experience completion records Notes for absolute directories of o
       `local:${join(f.root, "src")}`, `local:${join(f.root, "src", "lib")}`,
     ]);
     assert(usage.every(item => item.subject_type === "directory"));
-    assert(usage.every(item => item.project_id === undefined || item.project_id === projectScope));
+    assert(usage.every(item => item.project_id === undefined || item.project_id === projectScope.slice("project:".length)));
     assert(usage.every(item => (item.evidence_ref as JsonObject).kind === "evidence"
       && typeof (item.evidence_ref as JsonObject).version === "number"));
     assert(usage.every(item => (item.source_lineage as JsonObject[])[0]?.origin === "live_hook"
@@ -2853,7 +2878,7 @@ test("verified Hook tasks create a scoped classification ticket from a redacted 
     assert.throws(() => f.service.experienceScenarioClassificationRequestComplete({ request_id: requestId, scope,
       project_root: f.root, expected_version: request.version, status: "unclassified", result_digest: `sha256:${"f".repeat(64)}` }), /alias digest is invalid/u);
     saveReference();
-    assert.throws(() => saveReference({ scope: "project:other" }), /cannot change storage scope/u);
+    assert.throws(() => saveReference({ scope: "project:other" }), /cannot change storage scope|storage root is not registered/u);
     assert.throws(() => f.service.experienceScenarioClassificationRequestComplete({ request_id: requestId, scope: "project:other",
       project_root: f.root, expected_version: request.version, status: "unclassified", result_digest: `sha256:${"f".repeat(64)}` }), /reference scope/u);
     saveReference();

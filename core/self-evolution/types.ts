@@ -42,6 +42,9 @@ export type WorldEntityKind =
   | "application"
   | "application_instance"
   | "system"
+  | "cluster"
+  | "cluster_node"
+  | "service_instance"
   | "system_connection"
   | "product"
   | "surface"
@@ -264,7 +267,12 @@ export type NoteSubjectType =
   | "application_instance"
   | "surface"
   | "page"
-  | "network";
+  | "network"
+  | "system"
+  | "cluster"
+  | "cluster_node"
+  | "service_instance"
+  | "endpoint";
 
 export interface NoteSubject {
   readonly id: string;
@@ -313,6 +321,11 @@ export const NOTE_SUBJECT_TYPES: readonly NoteSubjectType[] = [
   "surface",
   "page",
   "network",
+  "system",
+  "cluster",
+  "cluster_node",
+  "service_instance",
+  "endpoint",
 ];
 
 export const SELF_EVOLUTION_STATUSES: readonly SelfEvolutionStatus[] = [

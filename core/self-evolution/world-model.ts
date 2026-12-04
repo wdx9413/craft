@@ -13,7 +13,7 @@ const ENTITY_KIND = "self_evolution_world_entity";
 const RELATION_KIND = "self_evolution_world_relation";
 
 const ENTITY_KINDS: readonly WorldEntityKind[] = [
-  "device", "device_runtime", "application", "application_instance", "system", "system_connection", "product",
+  "device", "device_runtime", "application", "application_instance", "system", "cluster", "cluster_node", "service_instance", "system_connection", "product",
   "surface", "page", "endpoint", "artifact", "procedure", "assertion", "evidence", "note", "unknown",
 ];
 
@@ -243,20 +243,42 @@ export function registerWorldEntity(store: SelfEvolutionStore, input: RegisterWo
   const attributes = input.attributes === undefined ? {} : object(input.attributes, "attributes");
   const canonicalIdentity = canonicalIdentityFor(kind, identity, attributes);
   assertIdentityShape(kind, canonicalIdentity, scope);
-  const id = input.id === undefined ? worldEntityId(kind, { identity: canonicalIdentity, scope }) : text(input.id, "id", 300);
+  let identityKey = canonicalIdentity;
+  const resource = kind === "cluster" || kind === "cluster_node" || kind === "service_instance";
+  const stableResource = resource && hasText(canonicalIdentity, "source_platform") && hasText(canonicalIdentity, "resource_id");
+  if (resource) {
+    if (stableResource) identityKey = { source_platform: canonicalIdentity.source_platform, resource_id: canonicalIdentity.resource_id };
+    else {
+      if (!hasText(canonicalIdentity, "source_ref")) throw new Error("World resource candidate requires a source reference");
+      identityKey = { name, source_ref: canonicalIdentity.source_ref, environment: canonicalIdentity.environment ?? null };
+    }
+    if (input.id !== undefined) throw new Error("World resource IDs are derived from identity");
+  }
+  // A stable platform resource keeps the same reference in each independently
+  // authorized project store. Scope remains on every record and relation, so
+  // a deterministic identity does not grant cross-project visibility.
+  const sharedResourceIdentity = resource && stableResource;
+  const id = input.id === undefined ? worldEntityId(kind, sharedResourceIdentity
+    ? { identity: identityKey } : { identity: identityKey, scope }) : text(input.id, "id", 300);
   const prior = store.find(ENTITY_KIND, id);
   if (prior) return asEntity(prior);
-  const status = kind === "unknown" ? "needs_review" : input.status ?? "observed";
+  const status = kind === "unknown" ? "needs_review" : resource && !stableResource ? "candidate" : input.status ?? "observed";
   if (status !== "observed" && status !== "candidate" && status !== "needs_review") {
     throw new Error("new World entities must start observed, candidate or needs_review");
   }
   if (kind !== "unknown" && status === "needs_review") throw new Error("only unknown World entities may start needs_review");
+  const details = { ...canonicalIdentity };
+  if (kind === "system") {
+    if (attributes.summary !== undefined) details.summary = text(attributes.summary, "summary", 500);
+    if (attributes.knowledge_ref !== undefined) details.knowledge_ref = text(attributes.knowledge_ref, "knowledge_ref", 300);
+  }
+  if (kind === "cluster") details.membership = "unknown";
   const at = now();
   const entity: WorldEntity = {
     id, kind, name, scope_envelope: scope, status, version: 1,
     aliases: (input.aliases ?? []).map((alias) => text(alias, "alias", 300)),
-    attributes: canonicalIdentity,
-    history: [{ type: "world_entity_version", version: 1, status, name, aliases: [...(input.aliases ?? [])], attributes: { ...canonicalIdentity }, at }],
+    attributes: details,
+    history: [{ type: "world_entity_version", version: 1, status, name, aliases: [...(input.aliases ?? [])], attributes: details, at }],
     created_at: at, updated_at: at,
   };
   return asEntity(store.create(ENTITY_KIND, id, entity as unknown as JsonObject));
@@ -339,7 +361,7 @@ export function linkWorldEntities(
   const kind = assertRelationKind(input.kind);
   const scope = normalizeScope(input.scope_envelope);
   const evidenceRefs = input.evidence_refs ?? [];
-  if (!scopesCompatible(from.scope_envelope, to.scope_envelope) || !scopesCompatible(scope, from.scope_envelope)) {
+  if (!scopesCompatible(from.scope_envelope, to.scope_envelope) || !scopesCompatible(scope, from.scope_envelope) || !scopesCompatible(scope, to.scope_envelope)) {
     throw new Error("World relation crosses incompatible scopes");
   }
   if (kind === "instance_of" && (from.kind !== "application_instance" || to.kind !== "application")) {
@@ -422,7 +444,10 @@ export function mergeWorldEntities(
 export function resolveWorldEntity(store: SelfEvolutionStore, query: string, scope?: ScopeEnvelope): WorldEntity | null {
   const value = text(query, "query", 300);
   const all = listWorldEntities(store, scope).filter(entity => entity.status !== "revoked" && entity.status !== "merged");
-  return all.find((entity) => entity.id === value || entity.name === value || entity.aliases.includes(value)) ?? null;
+  const exact = all.find(entity => entity.id === value);
+  if (exact) return exact;
+  const matches = all.filter(entity => entity.name === value || entity.aliases.includes(value));
+  return matches.length === 1 ? matches[0]! : null;
 }
 
 export function listWorldEntities(

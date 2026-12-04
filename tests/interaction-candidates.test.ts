@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import type { JsonObject } from "../core/infrastructure/store.ts";
 import { CraftStore } from "../core/infrastructure/store.ts";
 import { craftPaths } from "../core/infrastructure/paths.ts";
 import { saveInteractionCandidate, readInteractionCandidate, revokeInteractionCandidate, listInteractionCandidates } from "../core/interaction-candidates.ts";
@@ -50,7 +51,11 @@ test("project-scoped Memory and Knowledge candidates remain provisional and fail
       const repeated = await saveInteractionCandidate(store, member, input, verify);
       assert.equal(repeated.id, saved.id);
       assert.equal(repeated.idempotent, true);
-      assert.equal((await readInteractionCandidate(store, member, scope, String(saved.id), verify, () => "epoch-one")).content, input.content);
+      const read = await readInteractionCandidate(store, member, scope, String(saved.id), verify, () => "epoch-one");
+      assert.equal(read.content, input.content);
+      assert.match(String(read.markdown), /# 适用条件[\s\S]*尚未独立验证/u);
+      assert.match(String(read.content_digest), /^sha256:[0-9a-f]{64}$/u);
+      assert.deepEqual(read.source_ref, source);
       await assert.rejects(readInteractionCandidate(store, member, `project:${"f".repeat(64)}`, String(saved.id), verify, () => "epoch-one"), /scope|unavailable/iu);
       status = "changed";
       await assert.rejects(readInteractionCandidate(store, member, scope, String(saved.id), verify, () => "epoch-one"), /source/iu);
@@ -64,6 +69,28 @@ test("project-scoped Memory and Knowledge candidates remain provisional and fail
       await assert.rejects(pendingRead, /revoked|unavailable/iu);
       await assert.rejects(saveInteractionCandidate(store, member, input, verify), /revoked/iu);
     }
+  } finally { store.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test("Knowledge candidates retain an exact Markdown reference to one reviewed project asset", async () => {
+  const root = await mkdtemp(join(tmpdir(), "craft-interaction-related-")), project = join(root, "project"); await mkdir(project);
+  const store = await new CraftStore(craftPaths(join(root, "data"))).open({ ownerRecords: true, fileRecords: true });
+  try {
+    const scope = `project:${"a".repeat(64)}`;
+    store.create("scope_alias", "project", { status: "active", alias_kind: "path", alias: project, scope: { kind: "project", id: scope } });
+    const source = { kind: "verified_host_archive", project_scope_id: scope, task_id: "task", session_id: "session", turn_id: "turn", source_digest: `sha256:${"b".repeat(64)}` };
+    const related = { member: "knowledge", id: "claim-reviewed", version: 4, digest: `sha256:${"c".repeat(64)}`, summary_digest: `sha256:${"d".repeat(64)}`,
+      scope: { kind: "project", id: scope }, status: "reviewed", title: "依赖升级验证" };
+    const saved = await saveInteractionCandidate(store, "knowledge", { scope, authorization_epoch: "epoch", source_ref: source,
+      title: "依赖升级验证", content: "依赖升级后需要核对锁文件。", uncertainty: "仍需验证", related_asset_refs: [related] }, async () => "current");
+    const read = await readInteractionCandidate(store, "knowledge", scope, String(saved.id), async () => "current", () => "epoch");
+    assert.deepEqual(read.related_asset_refs, [related]);
+    const unverified: JsonObject = { ...related }; delete unverified.summary_digest;
+    await assert.rejects(saveInteractionCandidate(store, "knowledge", { scope, authorization_epoch: "epoch", source_ref: source,
+      title: "缺少摘要校验", content: "候选内容。", uncertainty: "仍需验证", related_asset_refs: [unverified] }, async () => "current"), /related assets are invalid/u);
+    assert.match(String(read.markdown), /## 关联正式 Knowledge[\s\S]*claim-reviewed v4/u);
+    await assert.rejects(saveInteractionCandidate(store, "knowledge", { scope, authorization_epoch: "epoch", source_ref: source,
+      title: "越界", content: "不应保存", uncertainty: "待验证", related_asset_refs: [{ ...related, scope: { kind: "project", id: `project:${"f".repeat(64)}` } }] }, async () => "current"), /related asset scope is invalid/u);
   } finally { store.close(); await rm(root, { recursive: true, force: true }); }
 });
 

@@ -322,3 +322,47 @@ test("Notes reject invalid status/version and support filtered listing/revocatio
   assert.throws(() => confirmNote(store, id), /revoked/u);
   assert.throws(() => listNotes(store, projectScope, "bad" as never), /subject_type/u);
 });
+
+
+test("cluster identity uses the platform resource ID or an unconfirmed source-local observation", () => {
+  const store = new MemoryStore();
+  const add = (identity: JsonObject) => registerWorldEntity(store, {
+    kind: "cluster", name: "Logbook", scope_envelope: projectScope, identity,
+  });
+  const stable = add({ source_platform: "inventory", resource_id: "lb-17", environment: "test" });
+  assert.equal(add({ source_platform: "inventory", resource_id: "lb-17", address: "example.test" }).id, stable.id);
+  assert.equal(stable.attributes.membership, "unknown");
+  const observed = add({ source_ref: "artifact:logbook", environment: "test" });
+  assert.equal(observed.status, "candidate");
+  assert.notEqual(observed.id, add({ source_ref: "artifact:logbook", environment: "staging" }).id);
+  assert.equal(resolveWorldEntity(store, "Logbook", projectScope), null);
+  assert.equal(resolveWorldEntity(store, observed.id, projectScope)?.id, observed.id);
+  assert.throws(() => add({ address: "example.test" }), /source reference/u);
+  assert.notEqual(add({ source_platform: "other-inventory", resource_id: "lb-17" }).id, stable.id);
+  const system = registerWorldEntity(store, { kind: "system", name: "Logbook system", scope_envelope: projectScope,
+    identity: { key: "logbook" }, attributes: { summary: "工单系统", knowledge_ref: "knowledge:logbook" } });
+  assert.equal(system.attributes.summary, "工单系统");
+  assert.equal(system.attributes.knowledge_ref, "knowledge:logbook");
+  const entry = registerWorldEntity(store, { kind: "endpoint", name: "Logbook entry", scope_envelope: projectScope,
+    identity: { surface_id: "logbook-https", path: "/" } });
+  linkWorldEntities(store, { from: system.id, to: stable.id, kind: "contains", scope_envelope: projectScope });
+  linkWorldEntities(store, { from: stable.id, to: entry.id, kind: "accessed_via", scope_envelope: projectScope });
+  assert.equal(listWorldRelations(store, stable.id).length, 2);
+  assert.equal(listWorldEntities(store, projectScope, "service_instance").length, 0);
+});
+
+test("authorized project stores derive the same reference for a shared stable cluster", () => {
+  const firstStore = new MemoryStore();
+  const secondStore = new MemoryStore();
+  const first = registerWorldEntity(firstStore, { kind: "cluster", name: "shared cluster", scope_envelope: projectScope,
+    identity: { source_platform: "inventory", resource_id: "shared-17" } });
+  const otherProject = { visibility: "project" as const, project_ids: ["project:other"] };
+  const second = registerWorldEntity(secondStore, { kind: "cluster", name: "shared cluster", scope_envelope: otherProject,
+    identity: { source_platform: "inventory", resource_id: "shared-17" } });
+  assert.equal(first.id, second.id);
+  assert.deepEqual(second.scope_envelope.project_ids, ["project:other"]);
+  assert.equal(resolveWorldEntity(firstStore, first.id, otherProject), null);
+  assert.equal(resolveWorldEntity(secondStore, second.id, projectScope), null);
+  assert.equal(listWorldEntities(firstStore, otherProject, "cluster").length, 0);
+  assert.equal(listWorldEntities(secondStore, projectScope, "cluster").length, 0);
+});

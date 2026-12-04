@@ -417,7 +417,14 @@ export class ContextResolutionKernel {
 
   feedback(args: JsonObject): JsonObject {
     const receiptId = text(args.receipt_id, "receipt_id");
-    const receipt = this.store.find("context_pack_receipt", receiptId) ?? this.store.get("context_resolution_receipt", receiptId);
+    const interactionReceipt = this.store.find("context_interaction_receipt", receiptId);
+    const receipt = this.store.find("context_pack_receipt", receiptId) ?? this.store.find("context_resolution_receipt", receiptId) ?? interactionReceipt;
+    if (!receipt) throw new Error("Context receipt not found");
+    if (interactionReceipt) {
+      const parent = this.store.find("context_resolution_receipt", String(interactionReceipt.parent_receipt_id ?? ""));
+      if (!parent || parent.identity_digest !== interactionReceipt.parent_receipt_digest
+        || stableDigest(parent.scope) !== stableDigest(interactionReceipt.scope)) throw new Error("Context interaction receipt parent is unavailable");
+    }
     const outcome = text(args.outcome, "outcome");
     if (!["helpful", "irrelevant", "incorrect", "stale", "unrated"].includes(outcome)) throw new Error("Unsupported Context feedback outcome");
     const members = this.members(args.members);
@@ -447,7 +454,9 @@ export class ContextResolutionKernel {
     }));
     const turnOutcome = args.turn_outcome === undefined ? null : text(args.turn_outcome, "turn_outcome");
     if (turnOutcome !== null && !["passed", "failed", "abandoned", "unverified"].includes(turnOutcome)) throw new Error("Unsupported Context turn outcome");
-    if (outcome === "unrated" && (usageStage !== "shown" || turnOutcome === null)) throw new Error("Unrated automatic Context observations require shown usage and a turn outcome");
+    if (outcome === "unrated" && (turnOutcome === null || usageStage !== "shown" && (!Array.isArray(args.asset_refs) || args.asset_refs.length === 0))) {
+      throw new Error("Unrated automatic Context usage beyond shown requires exact asset refs and a turn outcome");
+    }
     const identity = { token_measurement: tokenMeasurement, token_provenance: "caller_reported", asset_refs: refs, usage_stage: usageStage, ...(turnOutcome ? { turn_outcome: turnOutcome } : {}), evidence_verified: evidenceVerified, verified_evidence_refs: verifiedEvidenceRefs, memory_refs: refs.filter(ref => ref.member === "memory").map(ref => ({ memory_id: ref.id, memory_version: ref.version, content_digest: ref.digest })), receipt_id: receipt.id, receipt_digest: receipt.identity_digest, scope: receipt.scope, outcome, evidence_ids: evidenceIds, provenance: "caller_reported", changes_source_status: false,
       ...(typeof args.evaluation_contract_id === "string" && typeof args.evaluation_id === "string"
         ? { evaluation_contract_id: text(args.evaluation_contract_id, "evaluation_contract_id"), evaluation_id: text(args.evaluation_id, "evaluation_id") } : {}) };

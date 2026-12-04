@@ -235,6 +235,21 @@ export interface ProgramMemorySubmissionPort {
   submit(id: string, scope: JsonObject): JsonObject;
   dispatch(procedureId: string): JsonObject;
 }
+export interface ProgramMemorySubmissionService {
+  evolutionProgramMemoryReconcile(args: JsonObject): JsonObject;
+  evolutionProgramMemorySubmissionDue(args: JsonObject): JsonObject;
+  evolutionProgramMemorySubmit(args: JsonObject): JsonObject;
+}
+export interface ProgramMemorySubmissionOwner { experienceLearningEvaluationDispatch(args: JsonObject): JsonObject }
+export function runtimeProgramMemorySubmissionPort(service: ProgramMemorySubmissionService, owner: ProgramMemorySubmissionOwner,
+  designBindings: JsonObject): ProgramMemorySubmissionPort {
+  return {
+    reconcile: scope => service.evolutionProgramMemoryReconcile({ scope, design_bindings: designBindings[String(scope.id)] ?? {} }),
+    due: scope => service.evolutionProgramMemorySubmissionDue({ scope, limit: 100 }),
+    submit: (id, scope) => service.evolutionProgramMemorySubmit({ id, scope }),
+    dispatch: procedureId => owner.experienceLearningEvaluationDispatch({ procedure_id: procedureId }),
+  };
+}
 export async function runProgramMemorySubmissionOnce(_client: ExperienceLearningClient, env: NodeJS.ProcessEnv = process.env,
   local?: ProgramMemorySubmissionPort): Promise<JsonObject> {
   if (env.CRAFT_CONTINUOUS_LEARNING === "0")
@@ -259,14 +274,7 @@ export async function runProgramMemorySubmissionOnce(_client: ExperienceLearning
   const runtime = local ? null : enrolledRuntime ?? await (await import("../../core/interfaces/mcp/runtime.ts")).openCapabilityService("context", env);
   const service = runtime?.service;
   const owner = service?.ownerServices.get("experience");
-  const port = local ?? {
-    reconcile: (scope: JsonObject) => service!.evolutionProgramMemoryReconcile({ scope, design_bindings: designBindings[String(scope.id)] ?? {} }),
-    due: (scope: JsonObject) => service!.evolutionProgramMemorySubmissionDue({ scope, limit: 100 }),
-    submit: (id: string, scope: JsonObject) => service!.evolutionProgramMemorySubmit({ id, scope }),
-    dispatch: (procedureId: string) => {
-      return owner!.experienceLearningEvaluationDispatch({ procedure_id: procedureId });
-    },
-  };
+  const port = local ?? runtimeProgramMemorySubmissionPort(service!, owner!, designBindings);
   try {
     if (runtime && !owner) return { processed: 0, waiting: 0, reason: "experience_owner_unavailable", outcomes: [] };
     const outcomes: JsonObject[] = [], reconciliation: JsonObject[] = [];
@@ -371,9 +379,24 @@ export async function runLearningTick(deps: DistillationDependencies, syncKnowle
   const passOrder = includesExperience && includesKnowledge
     ? await nextLearningPassOrder(deps.learning_pass_cursor_file ?? join(paths.runtimeDir, "learning-pass-order.json"))
     : includesKnowledge ? "knowledge_first" : "experience_first";
+  let stageCapture: JsonObject | undefined;
+  const collectSessionStages = runSessionCollection && (async () => {
+    const collection = await runSessionCollection();
+    // A freshly read archive can expose a completed turn before the next
+    // Experience pass is due. Use the same tick's model budget for this stage.
+    if (includesExperience && !runExperiencePass && configuredDeps.insight_capture_enabled
+      && Number(collection.sessions_processed) > 0 && Number(collection.tasks_completed) > 0) {
+      try {
+        stageCapture = await runExperienceInsightOnce({ ...configuredDeps, client: deps.experience_client ?? deps.client });
+      } catch (error) {
+        stageCapture = { status: "failed", failure_kind: safeWorkerErrorClass(error, "InsightCaptureError"), raw_content_stored: false };
+      }
+    }
+    return collection;
+  });
   const result = await runResilientLearningTick({
     pass_order: passOrder,
-    ...(runSessionCollection && (includesExperience || includesKnowledge) ? { run_session_collection: runSessionCollection } : {}),
+    ...(collectSessionStages && (includesExperience || includesKnowledge) ? { run_session_collection: collectSessionStages } : {}),
     run_experience_pass: () => includesExperience ? runOnce({ ...configuredDeps, client: deps.experience_client ?? deps.client }) : Promise.resolve({ processed: 0, outcomes: [], skipped: true }),
     run_knowledge_pass: async () => {
       const storage = syncKnowledge ? await runKnowledgeStorageReconcileOnce((deps.knowledge_client ?? deps.client), join(paths.knowledgeDir, "storage-migration-state.json")) : null;
@@ -413,6 +436,7 @@ export async function runLearningTick(deps: DistillationDependencies, syncKnowle
         ...(adjudication.status === "failed" ? { failure_kind: adjudication.failure_kind } : {}) };
     },
   }, includesKnowledge, includesExperience && runExperiencePass);
+  if (stageCapture) result.insight_capture = stageCapture;
   if (components.includes("memory") && dueComponents.includes("memory")) {
     try { result.memory_promotion = await (deps.memory_client ?? deps.client).call("craft_memory_promotion_run", { limit: 100 }); }
     catch (error) { result.memory_promotion = { status: "blocked", reason: learningFailureKind(error), processed: 0 }; }

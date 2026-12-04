@@ -2293,6 +2293,7 @@ test("five explicit continuation turns persist and recall through the owned Expe
     ].join("\n") + "\n");
     await runCodexSessionCollectionOnce({ sessions_root: f.sessions, state_file: f.state });
     const snapshot = (await readVolatileLearningState(f.state))!;
+    (await openCapabilityService("context", env)).close();
     experience = await openCapabilityService("experience", env);
     runtime = await openCapabilityService("runtime", env);
     context = await openCapabilityService("context", env);
@@ -2311,7 +2312,10 @@ test("five explicit continuation turns persist and recall through the owned Expe
     const client: ExperienceLearningClient = { async call(name, args) {
       if (name === "craft_evaluation_model_profile_ensure_single") return { status: "ready_for_adapter", profile: { id: "p", version: 1, provider: "codex-cli", model: "test-model" } };
       if (name === "craft_evaluation_model_profile_get") return { readiness: { status: "ready_for_adapter" } };
-      return owned.experience.call(name, args);
+      const result = await owned.experience.call(name, args);
+      if (name === "craft_experience_insight_projects_internal") return { scopes: (result.scopes as JsonObject[])
+        .map(project => ({ ...project, enrolled_at: "2026-01-01T00:00:00.000Z" })) };
+      return result;
     } };
     const requests: string[] = [];
     const transport: ModelTransport = { acquireCall: () => true, async complete(_provider, request) {
@@ -2476,8 +2480,9 @@ test("Experience insight worker retries failed saves without claiming persistenc
     const archivePath = join(craftPaths(stateTestRoot).runtimeDir, "codex-session-collection.json");
     registerVolatileLearningState(archivePath, env);
     await writeVolatileLearningState(archivePath, (await readVolatileLearningState(f.state))!, env);
-    let attempts = 0;
+    let attempts = 0, memoryCommits = 0;
     const client = workerClient({ craft_experience_insight_projects_internal: () => ({ scopes: [{ kind: "project", id: f.task.project_scope_id }] }),
+      craft_interaction_candidate_capture_internal: () => { memoryCommits++; return { candidate: { id: "memory-result", version: 2 } }; },
       craft_experience_insight_capture_internal: () => { attempts++; throw new Error("LearningProjectScopeForbidden"); } });
     const seen: string[] = [];
     const hostProvider = { ...provider, provider: "codex-cli", host_managed_auth: true };
@@ -2487,12 +2492,13 @@ test("Experience insight worker retries failed saves without claiming persistenc
       return result;
     } };
     const deps = { client: wrappedClient, env, providers: [hostProvider], transport: modelTransport(JSON.stringify({ decision: "candidate", title: "结论边界",
-      applies_when: "项目升级", insight: "验证结果需与任务结论分开", uncertainty: "仍需进一步验证" }), seen) };
+      applies_when: "项目升级", insight: "验证结果需与任务结论分开", uncertainty: "仍需进一步验证", memory_candidate: { title: "项目约定", content: "验证结果单列", uncertainty: "待验证" } }), seen) };
     await assert.rejects(runExperienceInsightOnce(deps), /LearningProjectScopeForbidden/u);
     assert.equal((await runExperienceInsightOnce(deps)).status, "waiting_for_retry");
     await assert.rejects(runExperienceInsightOnce(deps), /LearningProjectScopeForbidden/u);
     assert.equal(attempts, 2);
-    assert.equal(seen.length, 2);
+    assert.equal(memoryCommits, 1);
+    assert.equal(seen.length, 1);
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });
 
@@ -2520,14 +2526,14 @@ test("owned Experience insight entry checks enrollment and revalidates the exact
   const f = await setup("candidate_generation", false, false);
   const rules = join(f.root, "datasec-rules.json");
   await writeFile(rules, JSON.stringify([{ name: "customer_marker", pattern: "RESTRICTED_CUSTOMER" }]));
-  const env = { ...process.env, CRAFT_DATA_DIR: join(f.root, "owned-data"), CODEX_HOME: f.root, CRAFT_DATASEC_RULES: rules, CRAFT_INTERACTION_CANDIDATES_EXPERIMENTAL: "1" };
+  const env = { ...process.env, CRAFT_DATA_DIR: join(f.root, "owned-data"), CODEX_HOME: f.root, CRAFT_DATASEC_RULES: rules, CRAFT_INTERACTION_CANDIDATES_EXPERIMENTAL: "1", CRAFT_CONTINUOUS_LEARNING: "1" };
   const snapshot = (await readVolatileLearningState(f.state))!;
   let experience = await openCapabilityService("experience", env);
   const runtime = await openCapabilityService("runtime", env);
   const context = await openCapabilityService("context", env);
   experience.close();
   experience = await openCapabilityService("experience", env);
-  const supervisor = new LocalSupervisor(context.service, craftPaths(env.CRAFT_DATA_DIR));
+  let supervisor = new LocalSupervisor(context.service, craftPaths(env.CRAFT_DATA_DIR));
   await supervisor.start();
   const archivePath = join(craftPaths(env.CRAFT_DATA_DIR).runtimeDir, "codex-session-collection.json");
   registerVolatileLearningState(archivePath, env);
@@ -2596,10 +2602,47 @@ test("owned Experience insight entry checks enrollment and revalidates the exact
       return clients.experience.call(name, args);
     } };
     const seen: string[] = [];
-    const workerResult = await runExperienceInsightOnce({ client, env, providers: [hostProvider], transport: modelTransport(JSON.stringify({
+    let historicalModelCalls = 0;
+    const historical = await runExperienceInsightOnce({ client, env, providers: [hostProvider],
+      transport: { async complete() { historicalModelCalls++; throw new Error("Historical task should be skipped"); } } });
+    assert.equal(historical.status, "idle");
+    assert.equal(historicalModelCalls, 0);
+    const historicalFixtureClient: ExperienceLearningClient = { async call(name, args) {
+      if (name === "craft_experience_insight_projects_internal") return { scopes: (projectList.scopes as JsonObject[])
+        .map(project => ({ ...project, enrolled_at: "2026-01-01T00:00:00.000Z" })) };
+      return client.call(name, args);
+    } };
+    const submissions: string[] = [];
+    let failKnowledge = true;
+    const recoveringClient: ExperienceLearningClient = { async call(name, args) {
+      if (name === "craft_interaction_candidate_capture_internal") {
+        submissions.push(String(args?.member));
+        if (args?.member === "knowledge" && failKnowledge) {
+          const server = new McpServer(context.service, "component-context-complete");
+          const active = await server.handle({ jsonrpc: "2.0", id: 19, method: "tools/call", params: {
+            name: "craft_context_open", arguments: { project_binding: projectBinding, project_root: f.project,
+              query: "整理项目依赖升级的验证流程", include_codebase: false } } });
+          assert.equal(((active?.result as JsonObject).structuredContent as JsonObject).interaction_candidates_status, "processing");
+          throw new Error("Knowledge owner unavailable");
+        }
+      }
+      return historicalFixtureClient.call(name, args);
+    } };
+    const deps = { client: recoveringClient, env, providers: [hostProvider], transport: modelTransport(JSON.stringify({
       decision: "candidate", title: input.title, applies_when: input.applies_when, insight: input.insight, uncertainty: input.uncertainty,
       memory_candidate: { title: "依赖回忆", content: "依赖回忆适用于升级", uncertainty: "待验证" },
-      knowledge_candidate: { title: "依赖知识", content: "依赖知识需要验证", uncertainty: "待验证" } }), seen) });
+      knowledge_candidate: { title: "依赖知识", content: "依赖知识需要验证", uncertainty: "待验证" },
+      world_notes: [{ kind: "cluster", name: "依赖验证集群", identity: { source_platform: "codex-host", resource_id: "test-cluster-1", environment: "test" },
+        text: "依赖验证集群入口和成员状态仍待核实。" }] }), seen) };
+    await assert.rejects(runExperienceInsightOnce(deps), /Knowledge owner unavailable/u);
+    await supervisor.close();
+    supervisor = new LocalSupervisor(context.service, craftPaths(env.CRAFT_DATA_DIR));
+    await supervisor.start();
+    assert.equal(await readVolatileLearningState(join(craftPaths(env.CRAFT_DATA_DIR).runtimeDir, "experience-insight-state.json"), env), null);
+    await writeVolatileLearningState(archivePath, snapshot, env);
+    failKnowledge = false;
+    const workerResult = await runExperienceInsightOnce(deps);
+    assert.deepEqual(submissions, ["memory", "knowledge", "knowledge"]);
     assert.equal(workerResult.status, "candidate_saved");
     assert.equal(seen.length, 1);
     const saved = await clients.experience.call("craft_experience_insight_capture_internal", input);
@@ -2616,6 +2659,19 @@ test("owned Experience insight entry checks enrollment and revalidates the exact
       const serialized = JSON.stringify(reply?.result);
       assert.match(serialized, /依赖回忆/u); assert.match(serialized, /依赖知识/u);
       assert.doesNotMatch(serialized, /"project_binding"/u);
+      const noteReply = await recallServer.handle({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "craft_context_open", arguments: {
+        project_root: f.project, project_binding: projectBinding, query: "依赖验证集群", include_codebase: false } } });
+      const noteStructured = (noteReply?.result as JsonObject).structuredContent as JsonObject;
+      assert.match(JSON.stringify(noteReply?.result), /依赖验证集群入口和成员状态仍待核实/u);
+      assert.equal(typeof noteStructured.interaction_receipt_id, "string");
+      const note = (noteStructured.interaction_candidates as JsonObject[]).find(item => item.member === "notes");
+      assert(note);
+      const observed = await recallContext.service.contextResolutionFeedback({ receipt_id: String(noteStructured.interaction_receipt_id),
+        outcome: "unrated", usage_stage: "shown", turn_outcome: "unverified",
+        asset_refs: [{ member: "notes", id: note.id, version: note.version, digest: note.digest }] });
+      assert.equal((observed.feedback as JsonObject).usage_stage, "shown");
+      assert.deepEqual((observed.feedback as JsonObject).asset_refs, [{ member: "notes", id: note.id, version: note.version,
+        digest: note.digest, scope: { kind: "project", id: scope.id }, status: "observed" }]);
     } finally { recallContext.close(); }
     const candidateServer = new McpServer(context.service, "component-context-complete");
     const candidateRuntime = await openCapabilityService("context", env);
@@ -2632,6 +2688,11 @@ test("owned Experience insight entry checks enrollment and revalidates the exact
         name: `craft_${member}_interaction_candidate_get`, arguments: { project_binding: projectBinding, candidate_id: item.id } } });
       assert.notEqual((valid?.result as JsonObject).isError, true, JSON.stringify(valid));
       assert.equal((((valid?.result as JsonObject).structuredContent as JsonObject).candidate as JsonObject).id, item.id);
+      const staleVersion = await liveCandidateServer.handle({ jsonrpc: "2.0", id: 8, method: "tools/call", params: {
+        name: `craft_${member}_interaction_candidate_get`, arguments: { project_binding: projectBinding, candidate_id: item.id, expected_version: Number(item.version) + 1 } } });
+      assert.equal((staleVersion?.result as JsonObject).isError, true);
+      assert(!JSON.stringify(staleVersion).includes(String(item.content)));
+
       const raceSession = `expiry-${member}`;
       const raceBinding = mintEvolutionProjectBinding(context.store, { host: "codex", session_id: raceSession, turn_id: "turn", project_root: f.project, scope });
       const candidateOwner = candidateRuntime.service.ownerServices.get(member)!;
@@ -2677,7 +2738,7 @@ test("owned Experience insight entry checks enrollment and revalidates the exact
     assert.equal(await verifyInsightArchiveSource(source, scope.id, env), "current");
     assert.equal(await verifyInsightArchiveSource({ ...multi, related_sources: [] }, scope.id, env), "current", JSON.stringify(await readCodexExperienceCandidateTask(second.task_id, scope.id, {}, env)));
     const multiSeen: string[] = [];
-    const multiResult = await runExperienceInsightOnce({ client, env, providers: [hostProvider], transport: modelTransport(JSON.stringify({
+    const multiResult = await runExperienceInsightOnce({ client: historicalFixtureClient, env, providers: [hostProvider], transport: modelTransport(JSON.stringify({
       decision: "candidate", title: multiInput.title, applies_when: input.applies_when, insight: input.insight,
       uncertainty: input.uncertainty, source_task_ids: ["t0", "t1"] }), multiSeen) });
     assert.equal(multiResult.status, "candidate_saved", JSON.stringify(multiResult));
@@ -2774,17 +2835,30 @@ test("owned Experience insight entry checks enrollment and revalidates the exact
       const reply = await server.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
       return (reply?.result ?? { isError: true, error: reply?.error }) as JsonObject;
     };
+    const readCurrent = () => call("craft_experience_procedure_projection_get", { procedure_id: candidate.id, project_binding: projectBinding });
+    const readBack = await readCurrent();
+    assert.notEqual(readBack.isError, true, JSON.stringify(readBack));
+    const readCandidate = (readBack.structuredContent as JsonObject).candidate as JsonObject;
+    assert.equal(readCandidate.version, candidate.version);
+    if (candidate.content_ref) assert.match(String(readCandidate.markdown), /## 不确定性/u);
+    assert.equal((await call("craft_experience_procedure_projection_get", { procedure_id: candidate.id, project_binding: projectBinding,
+      version: Number(candidate.version) + 1 })).isError, true);
     const correction = { procedure_id: candidate.id, expected_version: candidate.version, title: "修正后的边界",
       applies_when: input.applies_when, insight: input.insight, uncertainty: input.uncertainty };
     assert.equal((await call("craft_experience_insight_correct", correction)).isError, true);
     const corrected = await call("craft_experience_insight_correct", { ...correction, project_binding: projectBinding });
     assert.notEqual(corrected.isError, true, JSON.stringify(corrected));
     assert.equal(((corrected.structuredContent as JsonObject).candidate as JsonObject).title, "修正后的边界");
+    if (candidate.content_ref) {
+      const revised = ((await readCurrent()).structuredContent as JsonObject).candidate as JsonObject;
+      assert.match(String(revised.markdown), /修正后的边界/u);
+    }
     const stale = await call("craft_experience_runbook_revoke", { procedure_id: candidate.id, expected_version: candidate.version, reason: "incorrect", project_binding: projectBinding });
     assert.equal(stale.isError, true);
     const revoked = await call("craft_experience_runbook_revoke", { procedure_id: candidate.id, expected_version: Number(candidate.version) + 1, reason: "incorrect", project_binding: projectBinding });
     assert.notEqual(revoked.isError, true, JSON.stringify(revoked));
     assert.equal(((revoked.structuredContent as JsonObject).procedure as JsonObject).lifecycle, "rolled_back");
+    assert.equal((await readCurrent()).isError, true);
     const expandedRevoked = { ...source, related_sources: [{ ...source, task_id: second.task_id, turn_id: second.turn_id, source_digest: second.source_ref }] };
     assert.equal((await clients.experience.call("craft_experience_insight_lookup_internal", { scope: scope.id, source_ref: expandedRevoked })).status, "revoked_anchor");
     await assert.rejects(clients.experience.call("craft_experience_insight_capture_internal", { ...input, source_ref: expandedRevoked }), /InsightAnchorRevoked/u);
@@ -2792,7 +2866,7 @@ test("owned Experience insight entry checks enrollment and revalidates the exact
     const insightState = join(craftPaths(env.CRAFT_DATA_DIR).runtimeDir, "experience-insight-state.json");
     await writeVolatileLearningState(insightState, { processed: [] }, env);
     const afterRevokeCalls: string[] = [];
-    const afterRevoke = await runExperienceInsightOnce({ client, env, providers: [hostProvider], transport: modelTransport(JSON.stringify({
+    const afterRevoke = await runExperienceInsightOnce({ client: historicalFixtureClient, env, providers: [hostProvider], transport: modelTransport(JSON.stringify({
       decision: "candidate", title: input.title, applies_when: input.applies_when, insight: input.insight, uncertainty: input.uncertainty }), afterRevokeCalls) });
     assert.equal(afterRevoke.status, "idle");
     assert.equal(afterRevokeCalls.length, 0);

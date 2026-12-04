@@ -10,11 +10,13 @@ import { CraftOperationError } from "../../operation-error.ts";
 import { codebaseFailureDiagnostic } from "./codebase-failure.ts";
 import { operationErrorCode } from 'craft-common-log/operation';
 import { selfEvolutionLookupForContext } from "../../self-evolution/tools.ts";
+import { bindUserMemoryAccess } from "../../user-memory-scope.ts";
 
 export { ensureRepository } from '@craft/capability-codebase/repository-onboarding';
 import { ensureRepository } from '@craft/capability-codebase/repository-onboarding';
 
 export async function openContext(service: CraftService, args: JsonObject): Promise<JsonObject> {
+  args = bindUserMemoryAccess(service.serviceEnvironment, args);
   if (typeof args.query !== "string" || !args.query.trim()) throw new CraftOperationError("INVALID_INPUT", "input_validation", "query must not be empty", { field: "query" });
   if (args.include_codebase !== undefined && typeof args.include_codebase !== "boolean") throw new CraftOperationError("INVALID_INPUT", "input_validation", "include_codebase must be boolean", { field: "include_codebase" });
   if (args.index_depth !== undefined && !["basic", "semantic"].includes(String(args.index_depth))) throw new CraftOperationError("INVALID_INPUT", "input_validation", "index_depth must be basic or semantic", { field: "index_depth", allowed: ["basic", "semantic"] });

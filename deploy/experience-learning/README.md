@@ -2,6 +2,8 @@
 
 The bundled worker polls the Knowledge Source and Experience queues:
 
+User-level Memory is opt-in through `CRAFT_USER_MEMORY_SCOPE_ID`, a stable opaque identity supplied by the trusted local Host environment. When present, explicit `/remember:` statements are stored in that user's private Memory scope and context reads may recall only that same scope. The generated projection is isolated under `$CRAFT_DATA_DIR/memory/users/<identity-digest>/memory.md`; it does not share the global `memory.md`. Leave the setting unset on shared Hosts unless an authenticated adapter binds each request to its real user. Caller-provided `user_scope_id` and principal fields are not an authorization source. With the setting absent, user-scope reads and writes fail closed and explicit statements retain the existing project-scoped behavior.
+
 1. rotate through registered, active, verified, read-only Knowledge Sources and re-ingest their current files;
 2. let the existing source-backed Evidence and promotion policy invalidate drifted Claims and promote only current, conflict-free Claims with enough independent support;
 3. for each bounded batch of unclassified candidate or reviewed project Claims, read the project's Knowledge scenario taxonomy and issue a purpose-bound model ticket; classification adds taxonomy references without changing the Claim's review status;

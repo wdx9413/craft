@@ -6,6 +6,7 @@ import { scopeAccess } from "../../scope-policy.ts";
 import type { CraftService } from "../craft-service.ts";
 import type { JsonObject } from "../../infrastructure/store.ts";
 import { hostSessionMemoryArgs } from "./session-memory-scope.ts";
+import { assertUserMemoryOwnerScope, assertUserMemoryWriteAuthorized, bindUserMemoryAccess } from "../../user-memory-scope.ts";
 
 declare module "../craft-service.ts" {
   interface CraftService { memoryRecall(args: JsonObject): Promise<JsonObject>; contextResolutionFeedback(args: JsonObject): JsonObject; knowledgeSearchScoped(args: JsonObject): Promise<JsonObject>; }
@@ -42,6 +43,7 @@ export function installKnowledgeMemoryMethods(serviceClass: typeof CraftService)
     return { ...result, automatic_review: automaticReview };
   };
   serviceClass.prototype.memoryRecall = async function (args) {
+    args = bindUserMemoryAccess(this.serviceEnvironment, args);
     const scoped = hostSessionMemoryArgs(args, this.store);
     const target = optionalScope(scoped);
     if (!target) throw new Error("Memory resolve requires an explicit scope");
@@ -59,12 +61,20 @@ export function installKnowledgeMemoryMethods(serviceClass: typeof CraftService)
     });
     return { ...contribution, scope: target, execution_context: args.history_view !== true && args.as_of === undefined && args.known_at === undefined };
   };
-  serviceClass.prototype.memoryLedgerRemember = function (args) { return this.memoryLedger.remember(hostSessionMemoryArgs(args, this.store)); };
-  serviceClass.prototype.memoryLedgerGet = function (args) { return this.memoryLedger.get(hostSessionMemoryArgs(args, this.store)); };
-  serviceClass.prototype.memoryLedgerList = function (args) { return this.memoryLedger.list(hostSessionMemoryArgs(args, this.store)); };
-  serviceClass.prototype.memoryLedgerTransition = function (args) { return this.memoryLedger.transition(hostSessionMemoryArgs(args, this.store)); };
+  serviceClass.prototype.memoryLedgerRemember = function (args) {
+    const bound = bindUserMemoryAccess(this.serviceEnvironment, args);
+    assertUserMemoryWriteAuthorized(this.serviceEnvironment, bound);
+    return this.memoryLedger.remember(hostSessionMemoryArgs(bound, this.store));
+  };
+  serviceClass.prototype.memoryLedgerGet = function (args) { return this.memoryLedger.get(hostSessionMemoryArgs(bindUserMemoryAccess(this.serviceEnvironment, args), this.store)); };
+  serviceClass.prototype.memoryLedgerList = function (args) { return this.memoryLedger.list(hostSessionMemoryArgs(bindUserMemoryAccess(this.serviceEnvironment, args), this.store)); };
+  serviceClass.prototype.memoryLedgerTransition = function (args) {
+    const bound = bindUserMemoryAccess(this.serviceEnvironment, args);
+    assertUserMemoryOwnerScope(this.serviceEnvironment, bound);
+    return this.memoryLedger.transition(hostSessionMemoryArgs(bound, this.store));
+  };
   serviceClass.prototype.memoryLedgerCompatBind = function (args) { return this.memoryLedger.compatBind(args); };
-  serviceClass.prototype.contextResolutionResolve = function (args) { return this.contextResolution.resolve(args); };
+  serviceClass.prototype.contextResolutionResolve = function (args) { return this.contextResolution.resolve(bindUserMemoryAccess(this.serviceEnvironment, args)); };
   serviceClass.prototype.contextResolutionFeedback = function (args) { return this.contextResolution.feedback(args); };
   serviceClass.prototype.contextResolutionGet = function (args) { return this.contextResolution.receiptGet(args); };
   serviceClass.prototype.retrievalAdapterConfigure = function (args) { return this.contextResolution.retrievalConfigure(args); };

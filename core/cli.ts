@@ -113,7 +113,7 @@ Usage:
   craft worker status           Read the last local worker heartbeat
   craft learning-worker launch-agent <install|status|start|stop|resume|upgrade|uninstall> (resume aliases start)
                                 Manage the Craft-owned macOS learning Worker
-  craft self-evolution replay <capture|cleanup-preview|cleanup-apply> [options]
+  craft self-evolution replay <preview|capture|cleanup-preview|cleanup-apply> [options]
                                 Replay approved historical sessions and clean by digest
   craft command plan --argv '["node","-v"]'
                                 Plan a cross-platform command without executing

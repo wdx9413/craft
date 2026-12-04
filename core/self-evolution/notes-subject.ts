@@ -7,7 +7,7 @@ import type {
   SelfEvolutionStore,
 } from "./types.ts";
 import { isNoteSubjectType, NOTE_SUBJECT_TYPES } from "./types.ts";
-import { normalizeScope, scopesCompatible } from "./world-model.ts";
+import { getWorldEntity, normalizeScope, resolveWorldEntity, scopesCompatible } from "./world-model.ts";
 
 const NOTE_KIND = "self_evolution_note";
 const FORBIDDEN_FIELDS = ["steps", "script", "script_body", "decision", "acceptance", "procedure"] as const;
@@ -127,6 +127,15 @@ export function revokeNote(store: SelfEvolutionStore, id: string, expectedVersio
     ...asNote(row), status: "revoked", version: version + 1, updated_at: new Date().toISOString(),
     revoked_reason: text(reason, "reason", 300),
   }, version));
+}
+
+/** Advisory observation lookup for one unambiguous object in the current project. */
+export function observedWorldNotes(store: SelfEvolutionStore, query: string, scope: ScopeEnvelope): NoteSubject[] {
+  if (query.length > 300) return [];
+  const entity = resolveWorldEntity(store, query, scope);
+  if (!entity || ["stale", "revoked", "merged", "needs_review"].includes(entity.status)) return [];
+  return store.list(NOTE_KIND, 5, row => row.status === "observed" && row.subject_ref === entity.id
+    && row.subject_type === entity.kind && scopesCompatible(scope, normalizeScope(row.scope_envelope)), false).map(asNote);
 }
 
 export function listNotes(
