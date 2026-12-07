@@ -13,6 +13,9 @@
 | 全局资格、canary、current、反馈 | `craft_self_evolution_promote_global` |
 | 读取 content-free ref | `craft_self_evolution_lookup` |
 | 状态计数 | `craft_self_evolution_status` |
+| 离线复核建议 | `craft_self_evolution_dreaming` |
+| 配对验收报告 | `craft_self_evolution_acceptance_report` |
+| 受控元演化准入 | `craft_self_evolution_meta_evolve` |
 | 绑定反馈 | `craft_self_evolution_feedback_bound` |
 | World 实体/关系 | `craft_self_evolution_world_model` |
 | 场景注册/匹配 | `craft_self_evolution_scenario` |
@@ -22,13 +25,19 @@
 
 `craft_self_evolution_scenario` 的 `target_scope=global` 使用全局注册表；`action=seed` 会写入开放的候选种子（不会自动激活）。`craft_self_evolution_promote_global` 支持 `rollback/restore` 查看和恢复审计回滚点。旧 Notes 入口也可调用 `craft_notes_observe_world_subject` 写入扩展 World 主体。
 
+`craft_self_evolution_dreaming` 只读：检查缺 SIM、重复 digest、负反馈、stale 和缺 Markdown 的 routeable 资产，返回建议，不写入。`craft_self_evolution_acceptance_report` 只从 paired manifest 推导 host/arm/task/latency/安全门，不接受调用方 tasks 数组。`craft_self_evolution_meta_evolve` 只做准入判断：允许 retrieval_weights、staleness_thresholds、consolidation_cadence、scenario_selectors，要求 eligible paired + held-out + rollback ref；identity/Frozen Floor/Core Policy/Evaluation Contract 等直接拒绝。
+
 ## 2. 存储位置
 
-- 项目：由 `projectStorageDirectory` 解析，文件名为 `self-evolution/governance.json`。
-- 全局：`<CRAFT_DATA_DIR>/self-evolution/global/governance.json`。
+- 项目治理：由 `projectStorageDirectory` 解析，文件名为 `self-evolution/governance.json`。
+- 全局治理：`<CRAFT_DATA_DIR>/self-evolution/global/governance.json`。
+- 项目级 Knowledge/Memory/Experience 正文：项目目录下的 `.craft_data/<kind>/md/`。
+- 全局正文：`<CRAFT_DATA_DIR>/<kind>/md/`。
+- 人读入口：`<CRAFT_DATA_DIR>/content/README.md`、`content/INDEX.md`、`content/index.json`；自进化镜像在 `content/self-evolution/<kind>/<project|global>/`。
+- 治理元数据镜像：`self-evolution/records/<id>-<hash>.md`（或项目 `.craft_data/self-evolution/records/`），只含状态、范围、版本、历史和正文指针，不含正文。
 - 旧 `PLUGIN_DATA/self-evolution-store.json` 只读迁移；迁移不保存 statement 正文，旧 `current` 映射为 `diagnostic`。
 
-治理文件只保存 asset ref、digest、scope、status、version、history、evidence/evaluation/promotion refs，不保存 prompt、transcript 或工具原始输出。
+治理文件只保存 asset ref、digest、scope、status、version、history、evidence/evaluation/promotion refs，不保存 prompt、transcript 或工具原始输出。正文是可读 Markdown；SQLite/JSON 是可重建索引，不是正文唯一入口。详见 [ADR-0048](../adr/0048-human-readable-content-tree-and-index-separation.md)。
 
 ## 3. 状态与复用
 
@@ -114,7 +123,8 @@ World Model 支持 Device、Device Runtime、Application、ApplicationInstance�
 
 已实际验证的部分：
 
-- 用现有 `pack-plugin` 脚本生成的 `craft-context` 产物在 stdio MCP 中可见 89 个工具，低于 Host 90 工具上限。
+- 2026-12-05 的真实 Claude Code / Codex CLI 双臂 smoke：每臂 2 个任务，enable 能召回只存在于治理记忆中的随机口令，disable 回答 `UNKNOWN`；证据在 `.scratch/claude-paired-evidence-v6/`、`.scratch/codex-paired-evidence-v5/`。这是 `host-smoke`，不是 pilot eligible。
+- 用现有 `pack-plugin` 脚本生成的 `craft-context` 产物在 Context Agent surface 中可见 87 个工具，低于 Host 90 工具上限。
 - 在临时 `CODEX_HOME` + 临时本地 marketplace 中安装打包产物，真实 Codex CLI 会话的 UserPromptSubmit Hook 注入了 `project_binding`；`craft_self_evolution_record` 写入 candidate，后续 `craft_self_evolution_status` 从 0 变为 1。
 - 在另一条同项目真实会话中，完整 verdict（含 `candidate_id`、digest、version、独立 evaluator/source、硬门槛）使 `craft_self_evolution_promote_project` 从 `candidate` 晋级到 `project_current`，随后 `craft_context_open` 返回 `self_evolution.entries[0].status=project_current`，receipt 只含 id/ref/digest/version/kind/scenario/status/scope，不含正文。
 - 缺少 `verdict.candidate_id` 的真实会话被正确拒绝为 `diagnostic`，证明 fail-closed 行为在 Host 路径生效。

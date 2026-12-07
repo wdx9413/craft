@@ -1,6 +1,7 @@
 import { KnowledgeClaimGovernance } from '@craft/capability-knowledge/claim-governance';
 import { bindProjectKnowledgeContentDirectory } from "../project-knowledge-content.ts";
 import { bindProjectExperienceContentDirectory } from "../project-experience-directory.ts";
+import { bindProjectMemoryContentDirectory } from "../project-memory-content.ts";
 import { Catalog } from "../catalog.ts";
 import { CraftStore, type JsonObject } from "../infrastructure/store.ts";
 import { CraftTelemetry, StoreTelemetrySink } from 'craft-common-log/index';
@@ -469,6 +470,7 @@ export abstract class ServiceFoundation {
       projectBrainReader?: Pick<ProjectBrainKernel, "get"> }) {
     bindProjectKnowledgeContentDirectory(store);
     bindProjectExperienceContentDirectory(store);
+    bindProjectMemoryContentDirectory(store);
     this.store = store; this.catalog = new Catalog(store, semanticProvider); this.isolatedAdapter = isolatedAdapter;
     this.workspace = new WorkspaceState(store, store.paths);
     this.approvalGrants = new ApprovalGrantKernel(store);

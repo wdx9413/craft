@@ -17,6 +17,9 @@ const CONTENT_KEYS = new Set([
   "unverified_promotion", "unverified_promotions", "revocation_count", "average_revocation_latency_ms",
   "buckets", "totals", "passed", "checks", "evidence_source",
   "key", "actual", "expected",
+  // A human-readable pointer is metadata, never the body. The view endpoint
+  // resolves and reads the Markdown file; projections only carry this ref.
+  "human_readable", "content_ref", "format", "kind", "record_id", "digest", "title", "bytes",
 ]);
 
 export function assertContentFree(value: object): void {

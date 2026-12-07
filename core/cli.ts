@@ -31,6 +31,8 @@ import { contextReadinessDoctor } from "./context-readiness-doctor.ts";
 import { dispatchHistoricalReplayCommand, historicalReplayContextMembers } from "./historical-replay-cli.ts";
 import { ActivationProofKernel } from "./activation-proof.ts";
 import { routeOwnedService } from "./application/owner-service.ts";
+import { approveDatasecValue, datasecRoot, keepDatasecRedacted, listDatasecReview, type ReviewItem } from "./datasec-review.ts";
+import { resolveDatasecPolicy } from "./datasec-policy.ts";
 import { installLearningWorkerLaunchAgent, learningWorkerLaunchAgentStatus, startLearningWorkerLaunchAgent,
   stopLearningWorkerLaunchAgent, uninstallLearningWorkerLaunchAgent, upgradeLearningWorkerLaunchAgent,
   type LaunchAgentDependencies } from "./learning-worker-launch-agent.ts";
@@ -59,6 +61,11 @@ Usage:
   craft paths                   Print the ~/.craft_data layout
   craft settings show           Show redacted GUI settings
   craft settings reset          Reset GUI settings without deleting data
+  craft datasec review [--json] List ask-mode redaction hits and approve raw values
+  craft datasec review --approve <index> | --keep <index>
+                                Decide one hit: release the raw value or keep it redacted
+  craft datasec review --interactive   Decide each hit one by one (r/k/s/q)
+  craft datasec status          Show the effective datasec mode and rules
   craft usage                   Show daily/weekly/monthly/yearly token usage
   craft source add <path>       Add and scan a capability directory
   craft source list             List capability directories
@@ -178,6 +185,40 @@ async function promptChoice(question: string, choices: string[]): Promise<number
   } finally {
     terminal.close();
   }
+}
+
+/** One prompt per reviewable hit: r releases the raw value, k keeps it redacted, s skips.
+ * Answers come from an async line iterator rather than repeated question() calls: a piped
+ * stdin delivers all lines at once, and question() would drop the ones that arrive between
+ * prompts. The iterator preserves them in order for both a TTY and a pipe. */
+async function interactiveDatasecReview(review: { root: string; items: readonly ReviewItem[] }): Promise<void> {
+  const terminal = createInterface({ input: stdin, output: stdout });
+  const lines = terminal[Symbol.asyncIterator]();
+  const next = async (): Promise<string> => {
+    const result = await lines.next();
+    return result.done ? "q" : String(result.value).trim().toLowerCase();
+  };
+  const applied: Array<{ index: number; action: string }> = [];
+  try {
+    for (let index = 0; index < review.items.length; index += 1) {
+      const item = review.items[index];
+      const label = `[${index}] 规则=${item.rule} 预览=${item.preview ?? "（映射已清理）"} 会话=${item.session_hash.slice(0, 12)} 宿主=${item.host} 时间=${item.at ?? "未知"}`;
+      if (!item.session_available) { stdout.write(`${label} —— 会话已结束，无法再放行，跳过。\n`); continue; }
+      const state = item.approved ? "已放行原文" : item.kept ? "已保持脱敏" : "待决定";
+      stdout.write(`${label}（${state}）\n  [r] 放行原文  [k] 保持脱敏  [s] 跳过  [q] 结束 > `);
+      const answer = await next();
+      if (answer === "q") break;
+      if (answer === "s" || answer === "") continue;
+      try {
+        if (answer === "r") { approveDatasecValue(item); applied.push({ index, action: "release_raw" }); stdout.write("  → 已放行原文（本会话后续同一值不再脱敏）。\n"); }
+        else if (answer === "k") { keepDatasecRedacted(item); applied.push({ index, action: "keep_redacted" }); stdout.write("  → 已保持脱敏。\n"); }
+        else stdout.write("  → 未识别，跳过。\n");
+      } catch (error) {
+        stdout.write(`  → 无法记录：${error instanceof Error ? error.message : "unknown"}\n`);
+      }
+    }
+  } finally { terminal.close(); }
+  stdout.write(`${JSON.stringify({ applied, total: review.items.length }, null, 2)}\n`);
 }
 
 async function interactiveInit(): Promise<InitInput> {
@@ -447,12 +488,16 @@ export async function main(args = process.argv.slice(2), launchAgentDependencies
     throw new Error("learning-worker requires the launch-agent subcommand");
   }
   if (args.includes("--help") || args.includes("-h") || ["version", "paths"].includes(args[0] ?? "")) return dispatchMain(args);
+  // `datasec` reads only local files and settings; opening the storage owner would add
+  // seconds of startup to a review command that never touches it. An explicit owner still
+  // goes through the normal ownership checks below.
+  if (args[0] === "datasec" && requested === undefined) return dispatchMain(args);
   const paths = craftPaths();
   const inferred = args[0] === "notes" ? "notes" : args[0] === "self-evolution" ? "context" : "runtime";
   const hasSharedDatabase = [paths.databaseFile, paths.legacyDatabaseFile].some(path => lstatSync(path, { throwIfNoEntry: false })?.isFile());
   const owned = requested !== undefined || presentStorageOwners(paths.root).length > 0 || !hasSharedDatabase;
   if (owned) {
-    if (![undefined, "doctor", "run", "config", "mode", "semantic", "source", "capability", "task", "kit", "worker", "inbox", "home", "serve", "gui", "usage", "settings", "codex", "claude", "host-run", "supervisor", "command", "adapter", "openapi", "migrate", "notes", "self-evolution", "init"].includes(args[0])) throw new Error(`Unknown command: ${args[0]}`);
+    if (![undefined, "doctor", "run", "config", "mode", "semantic", "source", "capability", "task", "kit", "worker", "inbox", "home", "serve", "gui", "usage", "settings", "datasec", "codex", "claude", "host-run", "supervisor", "command", "adapter", "openapi", "migrate", "notes", "self-evolution", "init"].includes(args[0])) throw new Error(`Unknown command: ${args[0]}`);
     if (requested && requested !== inferred) throw new Error(`CLI ${args[0] ?? "home"} belongs to ${inferred}; --product ${requested} cannot own this command`);
     if (args[0] === "migrate") throw new Error("Owned storage history requires the verified capability migration entry points shipped in the Craft package: dist/scripts/owner-history-archive.js, dist/scripts/owner-history-compress.js, dist/scripts/owner-history-import.js, dist/scripts/owner-storage-cutover.js and dist/scripts/storage-capacity.js");
     const replayMembers = historicalReplayContextMembers(args, process.env.CRAFT_CONTEXT_MEMBERS);
@@ -508,6 +553,54 @@ async function dispatchMain(args: string[], owned?: CliRuntime, launchAgentDepen
     await dispatchHistoricalReplayCommand(args, owned.service);
     return;
   }
+  if (args[0] === "datasec" && args[1] === "review") {
+    const json = args.includes("--json");
+    const approve = option(args, "--approve");
+    const keep = option(args, "--keep");
+    const interactive = args.includes("--interactive") || args.includes("-i");
+    const review = listDatasecReview();
+    if (approve === undefined && keep === undefined) {
+      if (json) { stdout.write(`${JSON.stringify(review, null, 2)}\n`); return; }
+      if (!review.items.length) { stdout.write("craft-datasec：没有待复核的 ask 模式命中。\n"); return; }
+      if (interactive) {
+        await interactiveDatasecReview(review);
+        return;
+      }
+      stdout.write(`craft-datasec：${review.items.length} 项待复核（状态目录 ${review.root}）\n`);
+      review.items.forEach((item, index) => {
+        const state = !item.session_available ? "会话已结束" : item.approved ? "已放行原文" : item.kept ? "已保持脱敏" : "待决定";
+        stdout.write(`  [${index}] ${state} 规则=${item.rule} 预览=${item.preview ?? "（映射已清理）"} 会话=${item.session_hash.slice(0, 12)} 宿主=${item.host} 时间=${item.at ?? "未知"}\n`);
+      });
+      stdout.write("使用 --approve <序号> 放行原文，--keep <序号> 保持脱敏，或 --interactive 逐项决定。\n");
+      return;
+    }
+    const raw = approve ?? keep;
+    const index = Number(raw);
+    if (!Number.isSafeInteger(index) || index < 0 || index >= review.items.length) throw new Error("datasec review requires a valid item index from the list");
+    const item = review.items[index];
+    if (!item.session_available) throw new Error("datasec review 无法记录决定：该会话的本地状态已清理（SessionEnd 或 TTL 清理）。");
+    let result: { approved: boolean; rule: string; digest: string };
+    try {
+      result = approve === undefined ? keepDatasecRedacted(item) : approveDatasecValue(item);
+    } catch (error) {
+      // The session directory is removed by SessionEnd or the 7-day TTL sweep; an approval
+      // cannot be recorded after that.
+      throw new Error(`datasec review 无法记录决定：该会话的本地状态已清理（${error instanceof Error ? error.message : "unknown"}）。`);
+    }
+    stdout.write(`${JSON.stringify({ index, ...result, action: result.approved ? "release_raw" : "keep_redacted" }, null, 2)}\n`);
+    return;
+  }
+  if (args[0] === "datasec" && args[1] === "status") {
+    const settings = loadSettingsSync(paths);
+    const fromEnv = process.env.CRAFT_DATASEC_MODE;
+    const mode = fromEnv !== undefined && ["silent", "notify", "ask"].includes(fromEnv) ? fromEnv : settings.datasec.mode;
+    const policy = resolveDatasecPolicy({ datasec: settings.datasec });
+    stdout.write(`${JSON.stringify({ mode, mode_source: fromEnv !== undefined ? "CRAFT_DATASEC_MODE" : "settings",
+      rules: settings.datasec.rules, enabled_rules: policy.enabled, policy_source: policy.source, policy_digest: policy.digest,
+      gateway: settings.datasec.gateway, state_dir: datasecRoot() }, null, 2)}\n`);
+    return;
+  }
+  if (args[0] === "datasec") throw new Error("datasec requires review or status.");
   if (args[0] === "doctor") {
     stdout.write(`${JSON.stringify(await doctor(paths, owned), null, 2)}\n`);
     return;

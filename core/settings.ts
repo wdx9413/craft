@@ -63,6 +63,7 @@ export interface CraftSettings {
   messageSources: MessageSourceConfig;
   runtimeDependencies: RuntimeDependencyConfig;
   contextSync: ContextSyncTarget;
+  datasec: DataSecConfig;
   lastProvider: string;
   runtime: { maxSteps: number; maxTokens: number };
   models: CraftModelConfig[];
@@ -80,7 +81,20 @@ export type CraftSettingsPatch = Partial<Pick<CraftSettings, "locale" | "theme" 
   messageSources?: Partial<CraftSettings["messageSources"]>;
   runtimeDependencies?: Partial<CraftSettings["runtimeDependencies"]>;
   contextSync?: Partial<CraftSettings["contextSync"]>;
+  datasec?: Partial<CraftSettings["datasec"]>;
 };
+
+/** How a redaction hit is handled. silent redacts without asking; notify shows the hit and
+ * continues; ask continues redacted and records each value for `craft datasec review`. */
+export type DataSecMode = "silent" | "notify" | "ask";
+
+export interface DataSecConfig {
+  mode: DataSecMode;
+  /** Built-in rule names to enable on top of the defaults (phone and email). */
+  rules: string[];
+  /** Reserved for the local egress proxy; no proxy is bundled yet. */
+  gateway: { enabled: boolean; port: number };
+}
 
 export interface RuntimeDependencyConfig {
   externalCliDrivers: boolean;
@@ -204,6 +218,7 @@ export function defaultSettings(paths = craftPaths()): CraftSettings {
     messageSources: { enabled: false, intervalMs: 60_000, dropDirs: [], githubRepos: [], githubApiBaseUrl: "https://api.github.com", githubTokenEnv: "GITHUB_TOKEN", githubState: "issues" },
     runtimeDependencies: { externalCliDrivers: false, hostManagedAuthProvider: false, configuredModelOnly: true },
     contextSync: { ...DEFAULT_CONTEXT_SYNC },
+    datasec: { mode: "silent", rules: [], gateway: { enabled: false, port: 3427 } },
     runtime: { maxSteps: 32, maxTokens: 12000 },
     models: [], privacy: { telemetry: false }, updatedAt: new Date(0).toISOString() };
 }
@@ -266,6 +281,7 @@ export function normalizeSettings(value: unknown, paths = craftPaths()): CraftSe
     messageSources: normalizeMessageSources(input.messageSources),
     runtimeDependencies: normalizeRuntimeDependencies(input.runtimeDependencies),
     contextSync: normalizeContextSync(input.contextSync),
+    datasec: normalizeDatasec(input.datasec),
     privacy: { telemetry: boolean(privacy.telemetry, "privacy.telemetry", false) }, updatedAt };
 }
 
@@ -276,6 +292,22 @@ function normalizeRuntimeDependencies(value: unknown): RuntimeDependencyConfig {
     hostManagedAuthProvider: input.hostManagedAuthProvider === undefined ? false : boolean(input.hostManagedAuthProvider, "runtimeDependencies.hostManagedAuthProvider", false),
     configuredModelOnly: input.configuredModelOnly === undefined ? true : boolean(input.configuredModelOnly, "runtimeDependencies.configuredModelOnly", true),
   };
+}
+
+const DATASEC_MODES: readonly DataSecMode[] = ["silent", "notify", "ask"];
+/** Rule names accepted in datasec.rules; the capability validates the same set. */
+const DATASEC_RULES = ["phone", "email", "identity", "ipv4", "bank", "api_key", "password", "jwt", "private_key", "chinese_name"] as const;
+
+function normalizeDatasec(value: unknown): DataSecConfig {
+  const input = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  const mode = text(input.mode, "datasec.mode", "silent");
+  if (!DATASEC_MODES.includes(mode as DataSecMode)) throw new Error("datasec.mode must be silent, notify, or ask");
+  const rules = normalizeStringArray(input.rules, "datasec.rules", []);
+  const unknown = rules.filter(rule => !DATASEC_RULES.includes(rule as typeof DATASEC_RULES[number]));
+  if (unknown.length) throw new Error(`datasec.rules has unknown entries: ${unknown.join(", ")}`);
+  const gateway = input.gateway && typeof input.gateway === "object" && !Array.isArray(input.gateway) ? input.gateway as Record<string, unknown> : {};
+  return { mode: mode as DataSecMode, rules: [...new Set(rules)],
+    gateway: { enabled: boolean(gateway.enabled, "datasec.gateway.enabled", false), port: number(gateway.port, "datasec.gateway.port", 3427, 1, 65535) } };
 }
 
 function normalizeMessageSources(value: unknown): MessageSourceConfig {
@@ -338,6 +370,7 @@ export async function saveSettings(patch: CraftSettingsPatch, paths = craftPaths
     messageSources: { ...current.messageSources, ...(patch.messageSources ?? {}) },
     runtimeDependencies: { ...current.runtimeDependencies, ...(patch.runtimeDependencies ?? {}) },
     contextSync: { ...current.contextSync, ...(patch.contextSync ?? {}) },
+    datasec: { ...current.datasec, ...(patch.datasec ?? {}), gateway: { ...current.datasec.gateway, ...(patch.datasec?.gateway ?? {}) } },
     privacy: { ...current.privacy, ...(patch.privacy ?? {}) }, updatedAt: now.toISOString() }, paths);
   await atomicPrivateJson(paths.settingsFile, next); return next;
 }
@@ -365,6 +398,7 @@ export function saveSettingsSync(patch: CraftSettingsPatch, paths = craftPaths()
     messageSources: { ...current.messageSources, ...(patch.messageSources ?? {}) },
     runtimeDependencies: { ...current.runtimeDependencies, ...(patch.runtimeDependencies ?? {}) },
     contextSync: { ...current.contextSync, ...(patch.contextSync ?? {}) },
+    datasec: { ...current.datasec, ...(patch.datasec ?? {}), gateway: { ...current.datasec.gateway, ...(patch.datasec?.gateway ?? {}) } },
     privacy: { ...current.privacy, ...(patch.privacy ?? {}) }, updatedAt: now.toISOString() }, paths); syncWrite(paths.settingsFile, next); return next;
 }
 

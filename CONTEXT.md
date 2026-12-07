@@ -1,15 +1,20 @@
 # Craft 领域词汇
 
+Status: current
+Last verified: 2026-12-06
+
 Craft 是一个把任务、能力、执行事实和评测闭环连接起来的受控工作运行时。这里定义跨产品、MCP 和实现都使用的词；具体接口、版本和实现细节放在 `docs/`。
+
+**本文是权威词表。** `GLOSSARY.md` 是英文补充与历史术语表；两者冲突时以本文为准。概念到仓库/代码的映射见 `docs/domain/concepts.md`。
 
 **Platform Ideal State v1**：Craft 第一阶段可宣告完成的平台边界：新能力无需修改核心即可受控接入，真实任务可执行、恢复、验收和比较。它以可复现工作证据判定，不以累计功能数量或追逐全部行业能力判定。
 _Avoid_: 终极形态、功能全集、万能 Agent
 
-**Reference Pilot**：用于证明 Platform Ideal State v1 的可重复真实任务纵切，固定输入基线、Host、环境、预算、验收和失败分类。首批由一个 Codex 研发 Case 和一个文件型非研发 Case 组成。
-_Avoid_: 单元测试、演示、一次性成功案例
+**Reference Pilot**：用于证明 Platform Ideal State v1 的可重复真实任务纵切，固定输入基线、Host、环境、预算、验收和失败分类。它至少覆盖一个研发 Case 和一个文件型非研发 Case；Host 组合由 Activation/Deployment 绑定并写入 Evaluation Contract。
+_Avoid_: 单元测试、演示、一次性成功案例、硬编码 Host 名称
 
-**Release Qualification**：发布前对 Reference Pilot 的机制门和价值门进行固定环境、等预算、重复配对运行后形成的准入结论。结论只能是 `eligible`、`rejected` 或 `inconclusive`，单次成功和单元覆盖率不能替代它。
-_Avoid_: 测试通过、版本检查、模型自评
+**Release Qualification**：发布前对 Reference Pilot 的机制门和价值门进行固定环境、等预算、重复配对运行后形成的准入结论。结论只能是 `eligible`、`rejected` 或 `inconclusive`，单次成功和单元覆盖率不能替代；机制门和供给记录检查只是前置证据。
+_Avoid_: 测试通过、版本检查、模型自评、把 `passed: boolean` 的验收报告当成发布资格
 
 **Verification Plane**：开发变更的内容无关验证控制模块。它根据变更类别、effect、Candidate 与 Host 要求生成最小验证集，接收同环境、Evidence-backed Receipt，并输出 `eligible`、`rejected` 或 `inconclusive`。它不执行命令，也不替代 Release Qualification。
 _Avoid_: 测试运行器、覆盖率报告、任意命令执行器
@@ -40,8 +45,20 @@ _Avoid_: 把 Context 当成 Memory、知识库或全局提示词
 **Minimal Sufficient Context（最小充分 Context）**：在固定预算内优先保留可寻址、可验证且能改变当前决策的引用、版本、digest、约束和遗漏原因；正文与源码只在命中后二次读取。它不是把更多材料塞进上下文，也不以 `max_chars` 充当真实 token 上限。
 _Avoid_: 最小上下文、全量召回、正文堆砌
 
-**Governed Learning Loop（治理式学习闭环）**：由脱敏观察、独立证据、受控任务效果、候选、Signoff、Canary 与可回滚默认版本组成的学习链。它不是模型自行改写自身、自动发布或把单次成功当成收益证明。
-_Avoid_: 自进化、自动晋升、自动发布
+**Governed Learning Loop（治理式学习闭环）**：由脱敏观察、独立证据、受控任务效果、Value Gate、候选、Signoff、Canary 与可回滚默认版本组成的学习链。状态机由 craft-context 持有，Core 只提供 seam 与不可变 Policy；经验候选可表达判断、取舍和失败教训，但不因此获得执行权。它不是模型自行改写自身、自动发布或把单次成功当成收益证明。
+_Avoid_: 自进化、自动晋升、自动发布、把保存当可执行
+
+**Paired Pilot Manifest**：一次 enable/disable 配对运行的 content-free 证据清单，固定 host、arm、CLI/模型版本、插件 digest、bundle、task digest、scope、receipt、asset version/digest、预算、延迟、安全门和 evaluator verdict。`host_session_verified` 只能由 Runtime 回执生成，调用方不能自填；控制臂没有 receipt/asset 是合法基线，不是缺证。
+_Avoid_: 把配置存在当执行证据、把单次 smoke 当 pilot eligible、让调用方自报 host 验证
+
+**Self-Improvement Memory (SIM)**：治理 history/feedback 中的结构化经验交接，记录为什么改、预期效果、实际观察、评估上下文、适用边界和反事实教训。它是治理事件，不是新资产类型，不是 Evidence、收益证明或执行权；旧记录可以没有 SIM，新的 routeable 资产才要求完整交接。
+_Avoid_: 第二套资产状态机、用 SIM 替代 Evaluation Verdict、事后静默改写
+
+**Dreaming**：离线、只读的复核投影，检查缺 SIM、重复 digest、负反馈、陈旧和缺 Markdown 的 routeable 资产，只输出建议，不写入、不晋升、不删除。它不是 Memory consolidation，也不是自动修复。
+_Avoid_: 自动改写记忆、用 Dreaming 代替人工决定、把 consolidation 叫 Dreaming
+
+**Meta-evolution**：只允许演化检索权重、陈旧阈值、整合节奏和场景选择器等内存机制参数；候选必须绑定 eligible paired verdict、held-out 证据与 rollback ref。identity、Frozen Floor、PermissionModel、Evaluation Contract、global activation policy、budget floor 和 tracing 不属于可演化对象。
+_Avoid_: 演化权限/身份/评测合同、无 paired 证据调权重、把元演化当内容晋升
 
 **Readiness Doctor（闭环 Doctor）**：一个只读、无正文的运行态投影，区分配置存在、Hook 执行证明、worker 锁/游标、上下文注入、反馈归因与学习资产存量。它不是健康检查，也不能把插件已安装当作当前任务已使用。
 _Avoid_: 健康检查、安装检测、执行证明生成器
@@ -82,9 +99,9 @@ _Avoid_: 把所有聊天都存起来、用模型高兴与否决定是否记忆
 **Program Memory**：从重复且已验证的经历中提炼出的可复用 know-how。它是 Experience 的一种受治理产物，先成为 `procedure candidate`，经 Shadow / Held-out / Signoff / Canary 后才可 `routeable`；必要时可结晶为工具或 Skill，但只有重复复用被证明有价值时才结晶。
 _Avoid_: 单次成功轨迹、未经评测的 prompt 片段、能运行就算可复用
 
-**Domain Adapter**：为 coding、office、travel、creation、research 等场景提供提取提示词、价值阈值、证据类型与适用边界的薄适配层。它复用 Craft 的 Knowledge/Memory/Experience/Procedure/Mod 内核，不拥有独立存储或独立晋升门禁。官方只维护核心 adapter，用户/插件可提供候选 adapter，模型只能生成候选而不能直接发布。
-场景是**提示层而不是提取门禁**：没有匹配 adapter 的内容走 `general` 默认分类照常提取，因为 AI 的工作场景是开放集（研发、产品文档、技术方案、API 文档、数据 BI、操作特定产品系统网页等），不可能枚举全。
-_Avoid_: 每个场景另起一套记忆数据库、把场景提示词当全局规则、只有注册了 adapter 的场景才能积累
+**Domain Adapter**：为 coding、office、travel、creation、research 等场景提供提取提示词、价值阈值、证据类型与适用边界的薄适配层。它复用 Craft 的 Knowledge/Memory/Experience/Procedure/Mod 内核，不拥有独立存储或独立晋升门禁；即便四域包含 notes，Notes 仍是独立能力而非第五种自进化记忆。
+场景是**提示层而不是提取门禁**：没有匹配 adapter 的内容走 `general` 默认分类照常提取，因为 AI 的工作场景是开放集（研发、产品文档、技术方案、API 文档、数据 BI、操作特定产品系统网页等），不可能枚举全；场景提示不得单独决定价值门槛或晋升。
+_Avoid_: 每个场景另起一套记忆数据库、把场景提示词当全局规则、只有注册了 adapter 的场景才能积累、把 adapter 当第二套晋升规则
 
 **Artifact Lineage**：AI 创作与办公场景中的产物谱系，记录素材引用、prompt/参数、生成工具、版本、用户评价与最终选择。它保存引用和元数据而非大文件本体，检索时先按 artifact 类型或模态路由，再做文本相似。
 _Avoid_: 把对象仓库塞进账本、把最新生成结果当事实
@@ -95,8 +112,8 @@ _Avoid_: 模型记得就行、定时提醒等于可靠执行
 **Craft Notes**：统一的设备、目录与文件 typed notes 能力。Device Note 说明设备用途与可信状态，Directory Note 说明目录/仓库语义，File Note 说明具体文件的用途和边界；位置记录使用 `craft_notes_*` 工具面与 `craft_notes_location` 存储集合。
 _Avoid_: 继续叫 file-dir-desc、把一台设备上的路径当全局身份
 
-**Evaluation Contract**：每个可独立暴露的能力都必须声明 fixture、契约/边界、对抗与泄漏、恢复/幂等、成本/延迟和兼容性检查。`mechanism_passed`、`fixture_passed`、`host_verified`、`business_eligible`、`routeable` 是递进状态，不可用单元覆盖率或单次成功替代。
-_Avoid_: 把组件的 MCP 握手当成业务效果证明
+**Evaluation Contract**：每个可独立暴露的能力都必须声明 fixture、契约/边界、对抗与泄漏、恢复/幂等、成本/延迟和兼容性检查。`mechanism_passed`、`fixture_passed`、`host_verified`、`business_eligible`、`routeable` 是递进状态，必须由相应层级的证据推进；供给记录型 `passed` 不得越级。
+_Avoid_: 把组件的 MCP 握手当成业务效果证明、单元覆盖率替代、单次成功替代、supplied records 当 Host evidence
 
 ## 任务与状态
 
@@ -177,14 +194,20 @@ _Avoid_: Capability Source、Memory
 **Memory Ledger**：带来源、范围、证据、有效期、敏感等级和撤销关系的工作/情景/偏好/程序记忆记录。它通过兼容绑定引用旧记忆，不强制迁移旧账本。
 _Avoid_: Context Profile、Evidence Wiki
 
-**Concept**：Knowledge、Memory 与 Experience 共用的记录类型，只有六个：事实、规则、决定、术语、偏好、程序。每条记录必须能独立读懂，并说清自己属于哪一类。
-_Avoid_: 标签、分类、任意自定义类型
+**Content Ref**：治理记录中指向可读正文的精确指针（kind、record_id、version、path、digest、scope），不内联正文。正文是 Markdown；SQLite/JSON 是可重建索引，不是正文的唯一入口。路径和镜像不是身份，record ID、版本、scope 与 digest 才是。
+_Avoid_: 把路径当身份、把索引当正文、把 content_ref 当 Evidence
+
+**Human-readable Content Tree**：数据根下可直接浏览的 Markdown 目录树，包含 `content/README.md`、`content/INDEX.md`、`content/index.json`、规范正文、自进化镜像和治理元数据 sidecar。它服务于人读与审计，镜像和索引不是权威正文，必须能从正文与治理记录重建。
+_Avoid_: 第二套真相、只存在于数据库的正文、把镜像当治理状态
+
+**Concept**：Knowledge、Memory 与 Experience 共用的记录类型，由版本化 Evolution Ontology 定义；当前基线为六类：事实、规则、决定、术语、偏好、程序。新增概念或重新解释须经本体版本与 Evaluation Contract；历史分类按对应版本解释，不静默改写。每条记录必须能独立读懂，并说清自己属于哪一类。
+_Avoid_: 封闭六类型、标签、任意自定义类型、静默重分类
 
 **Context Resolution Receipt**：一次向 Host 提供受限上下文的内容无关回执，固定选中的知识/记忆版本、选择理由和预算。它不保存重复正文，不授予执行权。
 _Avoid_: Prompt、Activation Profile
 
-**Scope Envelope**：认知记录的适用范围、归属（custody）、受众（audience）、用途（purpose）、留存（retention）和可选 tenant 约束。它不是简单 scope 层级，也不是 ACL 的替代实现；Context 先按明确 scope 栈选择，再按 Envelope 过滤。个人、项目、团队和组织资料不能因名称相似自动互相提升或合并。
-_Avoid_: 全局默认、从模型文本推断身份、路径即团队身份
+**Scope Envelope**：认知记录的可见性与归属边界。语义上区分归属 custody、受众 audience、用途 purpose、留存 retention 与可选 tenant；它不是简单 scope 层级，也不是 ACL 的替代实现，个人、项目、团队和组织资料不能因名称相似自动互相提升或合并。
+_Avoid_: 简单 scope 层级、ACL 替代实现、全局默认、路径即团队身份、从模型文本推断身份、把投影字段缺失当成语义不存在
 
 **Knowledge Support**：一条把 Candidate Knowledge Claim 与独立 Evidence/Observation 绑定的追加式支持记录。同一 Claim 上同一个 Evidence 或 Observation Key 只能计一次；它用于自动晋升阈值，不是聊天重复次数计数器。
 _Avoid_: 同一段 Prompt 的重复提交、模型自评、人工审批票数
@@ -340,6 +363,23 @@ _Avoid_: 直接脚本执行、Task Run
 **Canary**：向有限、可观察范围暴露已签发 Candidate 的验证阶段。回归会停止候选流量并指向精确回滚目标。
 _Avoid_: 自动发布、A/B 结论
 
+### 本体三层（Ontology Layers）
+
+**Ontology Layer（本体层）**：Craft 的领域模型按三层组织：对象层回答"存在什么"，关系层回答"对象如何连接"，动作层回答"治理闭环允许做什么"。三层不是三套存储或三条主流程，而是同一领域词汇的三种投影；实现模块可跨层，但术语不得混用。
+_Avoid_: 把三层当成三个数据库、把动作层当普通字段、把关系层当权限表
+
+**Object Layer（对象层）**：可被寻址、版本化和审计的记录种类，包括 World Entity、World Relation、Scenario、Evidence、Artifact、Receipt、Governance Record；Knowledge / Memory / Experience 的持久资产也以这些对象引用，而不是把正文塞进治理记录。
+_Avoid_: 把正文当对象身份、把一次工具调用当持久对象
+
+**Relation Layer（关系层）**：对象之间受类型与范围约束的连接。Craft 有两类不可混用的关系：**World Relation**（设备、应用、页面、证据等世界实体之间的具名关系）与 **Concept Relation**（概念之间的 derives_from / supersedes / contradicts / supports / refines / references，只做诊断式软校验）。只有明确声明执行合同的关系才构成可运行路径。
+_Avoid_: 把 Concept Relation 当执行边、把 World Relation 当概念分类、把所有有向边都当流程转换
+
+**Action Layer（动作层）**：治理闭环的有界动作，包括 Value Gate 的六类写入判定，以及积累、验证、晋升、复用、反馈、降级、撤销、回滚、Dreaming 复核与元演化。动作层只能改变候选与受治理资产，不能修改身份、Frozen Floor、Core Policy、Evaluation Contract 或默认路由。
+_Avoid_: 自动发布、自授权、把模型提议当执行权、把 Hook 当动作账本
+
+**Self-Improvement Memory（SIM）**：随治理事件记录的经验交接，说明为什么改变、预期效果、实际观察与评估上下文；它帮助后续判断和复核，不是证据、收益证明或执行权。
+_Avoid_: 把 SIM 当成功证明、把 SIM 直接转成 Skill、用 SIM 覆盖 Verdict
+
 ### 四组件补充术语
 
 - Document revision：一个来源内文档内容的版本；局部变更只撤销该文档的 Claim 适用性。
@@ -353,6 +393,6 @@ _Avoid_: 自动发布、A/B 结论
 - **Plugin Contribution**：插件在 manifest 中声明的、经校验后进入 Craft 的贡献，包括 Workbench 页面、上下文动作、高级工具、主题、Skill、适配器与 Mod 草稿。贡献是声明，不是执行权。
 - **Workbench Page**：插件贡献的只读展示面。`declarative` 用固定组件白名单渲染；`sandboxed` 是插件目录内的静态 HTML，在无同源权限的 iframe 中运行。两者都不能绕过审批直接写入。
 - **Plugin Mod**：插件声明的认知约束，安装时只能是 `draft`，必须经操作者批准才可能 `active`；它与自进化产生的 Mod 共用注入链路，但来源不同、不参与影子回归。
-- **Host Adapter Priority**：同一插件声明多个宿主时的一次性解析顺序 `codex > claude > dsh > pi > craft > generic`；只解析一次，不并行安装。
+- **Host Adapter Priority**：同一插件声明多个宿主时的一次性解析顺序 `codex > claude > dsh > pi > craft > generic`；只解析一次，不并行安装。这个顺序只用于入口适配，不直接决定 Reference Pilot 的验证组合；pilot 的 host gate 由该次 Evaluation Contract 固定，当前 CLI 纵切采用 `codex+claude`，legacy `codex+orca` 只作兼容记录。
 - **Context Sync**：把本地权威的 Knowledge / Memory / Experience 以 Markdown 镜像到外部目录或远端存储的单向备份。本地是唯一事实来源，远端不参与裁决；冲突策略固定为 `local_wins` / `remote_wins` / `manual`。
 - **Runtime Dependency Policy**：Craft 默认只使用配给自身的模型，不把 Codex / Claude / DSH CLI 当执行宿主；外部 CLI 仅作为插件清单来源，原生驱动需要显式开关。

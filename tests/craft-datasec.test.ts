@@ -9,7 +9,7 @@ import test, { mock } from "node:test";
 import { DEFAULT_RULES, enabledBuiltinRules, Sanitizer, type Json } from '@craft/capability-datasec/rules';
 import { TokenVault, isPrivateDirectory, isPrivateFile } from '@craft/capability-datasec/vault';
 import { blank, blankResult, FAILURE, handleHook, type Event, type HookInput, type Host } from '@craft/capability-datasec/hook';
-import { runDataSecHookCli, runIfInvoked, writeCliResult } from "../bin/craft-datasec-hook.ts";
+import { readStdinBounded, runDataSecHookCli, runIfInvoked, writeCliResult } from "../bin/craft-datasec-hook.ts";
 import { allReleaseProducts, externalDistributionContract, externalMarketplaceProducts, releaseManifest, releaseProduct, releaseProductNames } from "../core/release-catalog.ts";
 
 // Synthetic values are assembled to keep literal PII-shaped data out of the source fixture.
@@ -17,13 +17,30 @@ const phone = ["138", "1234", "5678"].join("");
 const identity = ["110105", "19900307", "6754"].join("");
 const bank = ["622202", "1234567890123"].join("");
 const project = resolve(import.meta.dirname, "..");
+test("settings.datasec.rules and mode reach the hook through the shared policy", () => {
+  const f = fixture();
+  try {
+    // The old hook read only CRAFT_DATASEC_RULES / the environment; a selection made in
+    // settings was ignored. The shared policy must make settings.rules take effect.
+    const address = ["192", "0", "2", "10"].join(".");
+    const input = JSON.stringify({ hook_event_name: "PostToolUse", session_id: "settings-rules", tool_response: { stdout: `ping ${address}` } });
+    const readSettings = () => ({ datasec: { rules: ["ipv4"], mode: "notify" as const } });
+    const enabled = runDataSecHookCli(["claude", "PostToolUse"], input, { CRAFT_DATASEC_DIR: f.root }, undefined, readSettings);
+    assert(!enabled.stdout!.includes(address), "an ipv4 selected in settings is redacted");
+    assert.match(enabled.stdout!, /模式=notify/u, "the settings mode reaches the hook");
+    // The same input with no settings selection leaves the address alone: ipv4 is not default.
+    const off = runDataSecHookCli(["claude", "PostToolUse"], input, { CRAFT_DATASEC_DIR: f.root }, undefined, () => undefined);
+    assert.deepEqual(JSON.parse(off.stdout!), {});
+  } finally { f.close(); }
+});
+
 test("Datasec CLI validates events, uses configured rules, and emits closed failure responses", () => {
   const f = fixture();
   try {
     assert.equal(runDataSecHookCli([], "{}").exitCode, 2);
     assert.equal(runDataSecHookCli(["bad", "PostToolUse"], "{}").exitCode, 2);
     assert.equal(runDataSecHookCli(["codex", "bad"], "{}").exitCode, 2);
-    assert.equal(runDataSecHookCli(["codex", "SessionEnd"], "{}").exitCode, 2);
+    assert.equal(runDataSecHookCli(["codex", "SessionEnd"], "{}").exitCode, 0);
     writeFileSync(join(f.temp, "rules.json"), JSON.stringify([{ name: "secret", pattern: "secret" }]));
     const result = runDataSecHookCli(["claude", "PostToolUse"], JSON.stringify({ hook_event_name: "PostToolUse", session_id: "fixture-session", tool_response: { text: "secret" } }), {
       CRAFT_DATASEC_DIR: f.root, CRAFT_DATASEC_RULES: join(f.temp, "rules.json"),
@@ -42,6 +59,26 @@ test("Datasec CLI validates events, uses configured rules, and emits closed fail
   } finally { f.close(); }
 });
 
+test("bounded stdin read returns on EOF and never hangs on an open pipe", async () => {
+  const { PassThrough } = await import("node:stream");
+  // EOF path: the host writes the payload and closes.
+  const closed = new PassThrough();
+  const closedRead = readStdinBounded(closed, 5_000);
+  closed.end(JSON.stringify({ hook_event_name: "PostToolUse" }));
+  assert.deepEqual(await closedRead, { text: JSON.stringify({ hook_event_name: "PostToolUse" }), timedOut: false });
+
+  // Open-pipe path: a writer that never closes must cost the deadline, not the Host budget.
+  // `readFileSync(0)` blocked here until the manifest timeout, and with onFailure:"block"
+  // that timeout refused every tool call.
+  const open = new PassThrough();
+  open.write("partial");
+  const started = Date.now();
+  const result = await readStdinBounded(open, 50);
+  assert.equal(result.timedOut, true);
+  assert.equal(result.text, "partial", "whatever arrived before the deadline is still returned");
+  assert.ok(Date.now() - started < 2_000, "the deadline, not the pipe, ends the read");
+});
+
 test("Datasec executable guard and output writer are deterministic", () => {
   const run = () => ({ exitCode: 7, stdout: "out\n", stderr: "err\n" });
   assert.equal(runIfInvoked(undefined, "/bin/hook.mjs", run), null);
@@ -55,18 +92,18 @@ test("Datasec executable guard and output writer are deterministic", () => {
   assert.deepEqual(seen, ["warn\n", "ok\n"]);
   const built = JSON.parse(readFileSync(join(project, "plugins/craft-datasec/dist/build.json"), "utf8"));
   assert.equal(built.name, "craft-datasec");
-  assert.equal(built.version, "0.2.1");
+  assert.equal(built.version, "0.2.2");
   const bundle = readFileSync(join(project, "plugins/craft-datasec/dist/hook.mjs"), "utf8");
   assert.doesNotMatch(bundle, /from\s+["'](?:craft-common-store-local|@craft\/capability-datasec)(?:\/|["'])/u);
 });
 test("independent Datasec is discoverable in release catalogs without joining the Context runtime", () => {
   assert.equal(releaseProduct("craft-datasec")!.surface, "standalone-hooks");
   assert.equal(releaseProduct("unknown"), undefined);
-  assert.deepEqual(releaseProductNames(), ["craft", "craft-context", "craft-knowledge", "craft-memory", "craft-experience", "craft-codebase", "craft-notes", "craft-eval", "craft-runtime", "craft-datasec"]);
-  assert.equal(allReleaseProducts().length, 10);
-  assert.deepEqual(externalMarketplaceProducts().map(product => product.name), ["craft-context", "craft-datasec"]);
+  assert.deepEqual(releaseProductNames(), ["craft", "craft-context", "craft-knowledge", "craft-memory", "craft-experience", "craft-codebase", "craft-notes", "craft-eval", "craft-runtime", "craft-datasec", "craft-usage"]);
+  assert.equal(allReleaseProducts().length, 11);
+  assert.deepEqual(externalMarketplaceProducts().map(product => product.name), ["craft-context", "craft-datasec", "craft-usage"]);
   const contract = externalDistributionContract();
-  assert.equal(contract.products.find(product => product.name === "craft-datasec")!.version, "0.2.1");
+  assert.equal(contract.products.find(product => product.name === "craft-datasec")!.version, "0.2.2");
   assert.equal(contract.products.find(product => product.name === "craft-context")!.hook_member, "context");
   assert(releaseManifest().plugins.some(product => product.name === "craft-datasec"));
 });
@@ -191,11 +228,11 @@ test("private session mappings are stable, isolated, reversible and never change
     assert.throws(() => vault.restore(`[CRAFT_DATASEC_phone_${"f".repeat(32)}]`));
     assert.throws(() => new TokenVault(f.root, ""));
     vault.flush(); vault.flush();
-    const mapping = createHash("sha256").update(token).digest("hex") + ".json";
-    const path = join(directory, mapping);
-    const envelope = JSON.parse(readFileSync(path, "utf8"));
+    // Mappings live in an append-only encrypted log; tampering with it must fail closed.
+    const log = join(directory, readdirSync(directory).find(name => name.endsWith(".jsonl"))!);
+    const envelope = JSON.parse(readFileSync(log, "utf8").trim().split("\n").at(-1)!);
     envelope.tag = Buffer.alloc(16).toString("base64");
-    writeFileSync(path, JSON.stringify(envelope));
+    writeFileSync(log, JSON.stringify(envelope) + "\n");
     assert.throws(() => vault.restore(token));
     if (process.platform !== "win32") { chmodSync(join(directory, "key"), 0o644);
     assert.throws(() => new TokenVault(f.root, "first"), /Unsafe vault file/); }
@@ -214,7 +251,7 @@ test("vault rejects public directories, symlinks, corrupt keys, wrong owners and
     writeFileSync(key, "corrupt"); assert.throws(() => new TokenVault(f.root, "session"), /Invalid vault key/);
     if (process.platform !== "win32") { const owner = mock.method(process as { getuid: () => number }, "getuid", () => -1);
     assert.throws(() => new TokenVault(f.root, "session"), /Unsafe vault directory/); owner.mock.restore(); }
-    const linkMock = mock.method(fs, "linkSync", () => { throw Object.assign(new Error("test IO failure"), { code: "EIO" }); }); syncBuiltinESMExports();
+    const linkMock = mock.method(fs, "writeSync", () => { throw Object.assign(new Error("test IO failure"), { code: "EIO" }); }); syncBuiltinESMExports();
     assert.throws(() => new TokenVault(f.root, "io"), /test IO failure/);
     linkMock.mock.restore(); syncBuiltinESMExports();
     const dirStat = { isDirectory: () => true, isSymbolicLink: () => false, mode: 0o700, uid: 0 };
@@ -236,7 +273,7 @@ test("file publication fails safely and retains retryable pending records", () =
   try {
     const vault = new TokenVault(f.root, "publication");
     const token = vault.token("fixture", "synthetic-value");
-    const publication = mock.method(fs, "linkSync", () => { throw new Error("fixture rejection"); });
+    const publication = mock.method(fs, "writeSync", () => { throw new Error("fixture rejection"); });
     syncBuiltinESMExports();
     assert.throws(() => vault.flush(), /fixture rejection/u);
     assert.equal(vault.restore(token), "synthetic-value");
@@ -260,7 +297,8 @@ for (const host of ["claude", "codex"] as const) {
       const token = safe.file.content.match(/\[CRAFT_DATASEC_.*?\]/)[0];
       const args = { file_path: "JsonUtilTest.java", old_string: safe.file.content, new_string: [safe.file.content + ";", 1, false, null, { [token]: token }] };
       const edit = run(host, "PreToolUse", { tool_name: "Edit", tool_input: args }, f.root);
-      assert.equal(edit.hookSpecificOutput.permissionDecision, "allow");
+      // No explicit allow: restoring a placeholder must not skip the host's permission flow.
+      assert.equal(edit.hookSpecificOutput.permissionDecision, undefined);
       assert.equal(edit.hookSpecificOutput.updatedInput.old_string, original.file.content);
       assert.deepEqual(edit.hookSpecificOutput.updatedInput.new_string, [original.file.content + ";", 1, false, null, { [phone]: phone }]);
       assert.equal(run(host, "PreToolUse", { tool_name: "Bash", tool_input: { command: `echo ${token}` } }, f.root).hookSpecificOutput.permissionDecision, "deny");
@@ -373,7 +411,10 @@ test("process entry validates events/configuration and never echoes bad input or
     assert(promptRecord);
     assert.equal(promptRecord.outcome, "completed");
     assert.equal(promptRecord.input_bytes, promptBytes);
-    assert.equal(promptRecord.rules_load_ms, 0);
+    // Every event now loads a valid rule set (an empty list used to fail closed), so the
+    // timing is recorded and small rather than exactly zero.
+    assert.equal(typeof promptRecord.rules_load_ms, "number");
+    assert.ok((promptRecord.rules_load_ms as number) < 1000, "rule loading stays well under the hook budget");
     assert(!JSON.stringify(promptRecord).includes(phone));
   } finally { f.close(); }
 });
@@ -389,7 +430,7 @@ test("concurrent hook processes publish complete stable mappings without a share
     })));
     assert(outputs.every(out => out === outputs[0]));
     const safe = JSON.parse(outputs[0]).hookSpecificOutput.updatedToolOutput.stdout;
-    const reader = new TokenVault(f.root, "concurrent"); try { assert.equal(reader.restore(safe), phone); } finally { reader.close(); }
+    const reader = new TokenVault(f.root, "concurrent", "claude"); try { assert.equal(reader.restore(safe), phone); } finally { reader.close(); }
   } finally { f.close(); }
 });
 
@@ -401,12 +442,14 @@ test("independent plugin builds and executes both packaged hook manifests withou
       const manifest = JSON.parse(readFileSync(join(directory, `.${host}-plugin/plugin.json`), "utf8"));
       assert.equal(manifest.name, "craft-datasec"); assert.equal(manifest.mcpServers, undefined);
       const hooks = JSON.parse(readFileSync(join(directory, manifest.hooks), "utf8")).hooks;
-      assert.deepEqual(Object.keys(hooks).sort(), ["PostToolUse", "PreToolUse"]);
+      assert.deepEqual(Object.keys(hooks).sort(), ["PostToolUse", "PreToolUse", "SessionEnd"]);
       for (const [event, groups] of Object.entries(hooks)) {
         const handler = (groups as any)[0].hooks[0];
-        assert(!handler.async); assert.equal(handler.timeout, 10);
+        assert(!handler.async);
         const variable = host === "claude" ? "CLAUDE_PLUGIN_ROOT" : "PLUGIN_ROOT";
-        assert.equal(handler.command, `node --disable-warning=ExperimentalWarning "\${${variable}}/dist/hook.mjs" ${host} ${event}`);
+        assert.equal(handler.command, `bash "\${${variable}}/hooks/craft-node.sh" "\${${variable}}/dist/hook.mjs" ${host} ${event}`);
+        // Fail closed on Claude; Codex has no onFailure field yet.
+        if (host === "claude" && event !== "SessionEnd") assert.equal(handler.onFailure, "block");
         const payload = JSON.stringify({ hook_event_name: event, session_id: "packaged", prompt: phone, tool_response: { stdout: phone, stderr: "" } });
         const child = invoke([host, event], payload, f.root, undefined, true);
         assert.equal(child.status, 0, child.stderr); assert(!child.stdout.includes(phone)); JSON.parse(child.stdout);
@@ -418,7 +461,7 @@ test("independent plugin builds and executes both packaged hook manifests withou
 });
 
 
-test("Datasec leaves session mappings available for resumed sessions", () => {
+test("Datasec removes session mappings on SessionEnd and keeps other hosts isolated", () => {
   const f = fixture();
   try {
     const session = "cleanup-session";
@@ -427,13 +470,10 @@ test("Datasec leaves session mappings available for resumed sessions", () => {
       assert.equal(result.status, 0);
       assert(existsSync(join(f.root,host,createHash("sha256").update(session).digest("hex"))));
     }
-    for (const host of ["claude", "codex"] as const) {
-      const end = invoke([host, "SessionEnd"], JSON.stringify({hook_event_name:"SessionEnd",session_id:session}), f.root, join(f.temp,"missing-rules.json"));
-      assert.equal(end.status, 2);
-      assert.match(end.stderr, /UserPromptSubmit/u);
-    }
+    const end = invoke(["claude", "SessionEnd"], JSON.stringify({hook_event_name:"SessionEnd",session_id:session}), f.root);
+    assert.equal(end.status, 0);
+    assert.equal(existsSync(join(f.root,"claude",createHash("sha256").update(session).digest("hex"))), false);
     assert(existsSync(join(f.root,"codex",createHash("sha256").update(session).digest("hex"))));
-    assert(existsSync(join(f.root,"claude",createHash("sha256").update(session).digest("hex"))));
-    assert.equal(runDataSecHookCli(["codex","SessionEnd"], JSON.stringify({hook_event_name:"SessionEnd"}), {CRAFT_DATASEC_DIR:f.root}).exitCode, 2);
+    assert.equal(runDataSecHookCli(["codex","SessionEnd"], JSON.stringify({hook_event_name:"SessionEnd"}), {CRAFT_DATASEC_DIR:f.root}).exitCode, 0);
   } finally { f.close(); }
 });

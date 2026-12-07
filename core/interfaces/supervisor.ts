@@ -288,13 +288,38 @@ export class LocalSupervisor {
     }
     if (this.#heartbeatFailure) throw this.#heartbeatFailure;
   }
+  /**
+   * Read the lock for recovery. Returns `null` when the file cannot be read as a
+   * lock record at all (a torn write left 151 NUL bytes on 2026-12-07): there is
+   * no owner to honour, so it is quarantined rather than treated as live. A lock
+   * that parses is returned unchanged and the caller applies the original rules.
+   */
+  private async readLockForRecovery(): Promise<JsonObject | null> {
+    let text: string;
+    try { text = await readFile(this.lockPath, "utf8"); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new Error("Supervisor lock changed during recovery"); throw error; }
+    let value: unknown;
+    try { value = JSON.parse(text.replace(/^﻿/u, "").replace(/\0+$/u, "")); }
+    catch { return null; }
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    const record = value as JsonObject;
+    // A record with neither an owner nor a pid names nobody and cannot be honoured.
+    if (record.owner_id === undefined && record.pid === undefined) return null;
+    return record;
+  }
   private async acquire(retry = true): Promise<string | null> {
     let handle;
     try { handle = await this.fs.open(this.lockPath, "wx", 0o600); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       if (!retry) throw new Error("Supervisor lock changed during recovery");
-      const previous = JSON.parse(await readFile(this.lockPath, "utf8")) as JsonObject;
+      const previous = await this.readLockForRecovery();
+      if (previous === null) {
+        // Corrupt/ownerless lock: no owner to honour. Quarantine and retry once.
+        const recovered = join(this.paths.runtimeDir, `supervisor.lock.recovered.${Date.now()}.${createHash("sha256").update("corrupt").digest("hex")}.json`);
+        await rename(this.lockPath, recovered);
+        await this.acquire(false); return null;
+      }
       if ((previous.machine_id ? previous.machine_id !== this.machineId : previous.host !== this.host) || this.isProcessAlive(Number(previous.pid))) throw new Error("Craft Supervisor is already running");
       // Owner identities remain opaque ledger data, never path components.
       const ownerDigest = createHash("sha256").update(String(previous.owner_id)).digest("hex");

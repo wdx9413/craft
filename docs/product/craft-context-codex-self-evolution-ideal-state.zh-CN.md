@@ -9,6 +9,8 @@
 | 不包含 | 训练或改写 Codex 模型；未经评测直接发布；自动改写 Codex 配置、用户规则或仓库规则；把检索到的 Knowledge 当成强制执行策略 |
 | 决策依据 | ADR-0032、ADR-0033、ADR-0034、ADR-0035 |
 
+> 当前代码/证据状态以 [Craft Context 自进化当前状态与文档对账](craft-context-self-evolution-status.zh-CN.md) 为准。本文第 2 节的“当前可确认状态”是 2026-11-19 基线；Ontology 指针、场景持久化、混合检索、Procedure Skill 导出和本地人读目录已在此后落地。
+
 ## 1. 结论
 
 Craft Context 的目标是让 Codex 在真实任务中逐渐获得更合适的上下文、可复用经验与受治理能力，并能证明它们确实帮助了后续任务。改进发生在 Craft 管理的数据、检索和资产层，不代表 Codex 基础模型被训练或修改。

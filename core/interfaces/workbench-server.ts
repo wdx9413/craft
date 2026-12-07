@@ -27,9 +27,11 @@ import { INTERNAL_ONLY_TOOLS } from "../internal-host-driver.ts";
 import { queryHookRuntimeDiagnostics } from "./hook-runtime-query.ts";
 import { ToolInstallManager } from "./workbench-tool-install.ts";
 import { projectIdentityFromRoot } from "../scope-identity.ts";
-import { listRecords, operatorDecision, type OperatorDecision } from "../self-evolution/governance.ts";
+import { listRecords, operatorDecision, getRecord, type OperatorDecision } from "../self-evolution/governance.ts";
 import { FileGovernanceStore, globalGovernancePath, projectGovernancePath } from "../self-evolution/storage.ts";
 import { buildGovernanceInbox } from "../self-evolution-inbox.ts";
+import { readMarkdownContent, describeHumanReadableLayout } from "../markdown-index.ts";
+import type { ContentRef } from "../infrastructure/content-store.ts";
 
 const MAX_BODY = 64 * 1024;
 /**
@@ -68,6 +70,15 @@ function governanceProject(root: string): { readonly root: string; readonly id: 
   const canonicalRoot = typeof identity.local_path_alias === "string" ? identity.local_path_alias : root;
   if (!id) throw new Error("project identity is missing a canonical scope");
   return { root: canonicalRoot, id };
+}
+
+function contentRefOf(value: unknown): ContentRef | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const ref = value as Record<string, unknown>;
+  if (ref.format !== "markdown" || typeof ref.path !== "string" || typeof ref.digest !== "string"
+    || typeof ref.record_id !== "string" || !Number.isSafeInteger(ref.version)) return null;
+  if (ref.kind !== "knowledge" && ref.kind !== "memory" && ref.kind !== "experience") return null;
+  return ref as unknown as ContentRef;
 }
 // Extract the mod id from `/api/workbench/mods/<id>/<action>`; the prefix is 21 chars.
 function modIdFromPath(path: string, action: string): string {
@@ -204,6 +215,46 @@ export class WorkbenchWebApp {
           include_global: includeGlobal,
           limit: boundedLimit(queryValue(url, "limit") ?? null, 50),
         }) as unknown as JsonObject);
+      }
+      if (request.method === "GET" && path === "/api/workbench/human-readable-layout") {
+        const projectRoot = stringValue(queryValue(url, "project_root"));
+        const layout = describeHumanReadableLayout(this.service.store.paths, {
+          ...(projectRoot ? { projectRoot } : {}),
+          limit: boundedLimit(queryValue(url, "limit") ?? null, 500),
+        });
+        this.service.store.appendEvent("workbench", "workbench.human_readable_layout_view", {
+          root: layout.root, content_root: layout.content_root, project_root: projectRoot || null,
+          markdown_count: layout.entries.length, total: layout.total, truncated: layout.truncated,
+        });
+        return json(200, layout as unknown as JsonObject);
+      }
+      if (request.method === "GET" && path === "/api/workbench/markdown-view") {
+        const project = governanceProject(stringValue(queryValue(url, "project_root")));
+        const id = text(queryValue(url, "id"), "id");
+        let record = getRecord(new FileGovernanceStore({ filePath: projectGovernancePath(this.service.store.paths, project.root) }), id);
+        let fromGlobal = false;
+        if (!record) {
+          record = getRecord(new FileGovernanceStore({ filePath: globalGovernancePath(this.service.store.paths) }), id);
+          fromGlobal = record !== null;
+        }
+        if (!record) throw new Error("governance record not found");
+        if (!fromGlobal && !(record.scope_envelope.project_ids ?? []).includes(project.id)) {
+          throw new Error("governance record does not belong to this project");
+        }
+        const ref = contentRefOf((record as unknown as JsonObject).content_ref);
+        if (!ref) throw new Error("governance record has no readable Markdown content");
+        const body = readMarkdownContent(this.service.store.paths, ref, this.service.store.contentStore);
+        this.service.store.appendEvent("workbench", "workbench.governance_markdown_view", {
+          project_id: project.id, record_id: record.id, record_version: record.version,
+          content_digest: record.content_digest, content_ref_digest: ref.digest, from_global: fromGlobal,
+        });
+        return json(200, {
+          ok: true, id: record.id, version: record.version, status: record.status,
+          content: body, format: "markdown",
+          content_ref: { format: ref.format, kind: ref.kind, record_id: ref.record_id, version: ref.version,
+            digest: ref.digest, ...(ref.title === undefined ? {} : { title: ref.title }), ...(ref.bytes === undefined ? {} : { bytes: ref.bytes }) },
+          content_free_receipt: { record_id: record.id, record_version: record.version, content_digest: record.content_digest, content_ref_digest: ref.digest },
+        });
       }
       if (request.method === "POST" && path === "/api/workbench/governance-decide") {
         const body = bodyObject(request.body);

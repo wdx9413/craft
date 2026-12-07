@@ -3,8 +3,11 @@ import { readdirSync } from "node:fs";
 import { resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..", "..");
+// Dotfiles are local scratch (`.gitignore` covers `.tmp-*`), so a debug file
+// left in `tests/` must not silently join the suite and make a local run
+// disagree with CI.
 const tests = readdirSync(resolve(root, "tests"))
-  .filter((entry) => entry.endsWith(".test.ts"))
+  .filter((entry) => entry.endsWith(".test.ts") && !entry.startsWith("."))
   .sort()
   .map((entry) => `tests/${entry}`);
 

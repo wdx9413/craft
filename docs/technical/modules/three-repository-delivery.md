@@ -1,5 +1,10 @@
 # 三仓库实施与验收清单
 
+> 2026-12-06 说明：本文写于只有 Craft / Workbench / Eval 三个仓库的时期。当前工作区已有六个仓库
+> （另加 `craft-common`、`craft-capability`、`craft-marketplace`），跨仓边界以
+> [六仓库边界与依赖](../../architecture/repo-boundaries.md) 为准。本文保留为当时的验收记录，
+> 其中的“三仓库”表述不代表当前结构。
+
 目标：完整落实 Craft / Workbench / Eval 的单向依赖、运行可靠性、产品界面与发布验证。此文件是进行中清单，不是完成声明。
 
 ## 已有证据

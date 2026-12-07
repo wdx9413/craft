@@ -9,6 +9,8 @@
 - [产品概览](product/overview.zh-CN.md)：Craft 解决什么问题、核心闭环和差异点。
 - [产品架构](product/architecture.zh-CN.md)：面向各行业的三大支柱、十个模块与三组横向能力；评测在“学习与改进”支柱内。
 - [产品路线](product/roadmap.zh-CN.md)：当前、下一阶段与长期方向，以及各阶段验收标准。
+- [Craft Context 自进化当前状态与文档对账](product/craft-context-self-evolution-status.zh-CN.md)：单一状态入口，区分文档、代码、真实 Host smoke、pilot eligible 与研究项。
+- [Craft Context 真实编码 Pilot 场景集](product/craft-context-coding-pilot-scenarios.zh-CN.md)：10 个模拟代码任务、隐藏约定、独立 judge 与配对判定。
 - [能力访问、诊断 Expert 与 Sub-agent 规划](product/capability-expert-subagent-plan.zh-CN.md)：v0.9.9 已实现边界、验收与后续项。
 
 ## 技术方案
@@ -24,6 +26,7 @@
 - [经验沉淀与存储跨电脑交接](context-learning-cross-machine-handover.zh-CN.md)：三仓装配、迁移预检、数据回读与 Host 验收的交接事项。
 - [Craft Experience 任务轨迹提炼设计](superpowers/specs/2026-11-26-experience-task-trace-distillation-design.md)：从脱敏任务轨迹和用户纠错生成项目范围候选，再由 Experience Worker 异步评测晋升并记录后续使用。
 - [可信外部评测器设计草案](superpowers/specs/2026-11-10-trusted-external-evaluator-design.md)：评测器信任根、签名回执、事务化门禁及尚待实现的验收条件。
+- [Craft Usage 宿主 Token 用量统计插件设计](superpowers/specs/2026-12-07-craft-usage-design.md)：只读聚合 Claude Code / Codex 本地日志，按天与小时统计总览+按模型、craft-context 插件、AGENTS.md/CLAUDE.md/MEMORY.md 三类口径，同时产出 Claude 与 Codex 两个 `craft-usage` 插件。
 - [生命周期、弱参考与领域隔离](technical/modules/lifecycle-domain-isolation.md)：Knowledge/Memory/Experience 的过期、降权、冲突裁决、复活留痕、跨域路由隔离，以及 `lifecycle` / `domain_isolation` 确定性评测轴。对应 [ADR 0027](adr/0027-expiry-advisory-revival-domain-boundary.md)。
 - [Workflow / Verification / Signoff](technical/modules/workflow-signoff.md)
 - [Runtime 与宿主接入](technical/modules/runtime-integration.md)
@@ -116,8 +119,15 @@
 - [中文架构说明](architecture.zh-CN.md)
 - [English architecture](architecture.en.md)
 - [分层与目录地图](architecture/layer-map.md)：说明 interfaces、application、domains、infrastructure 的边界与兼容拆分策略。
+- [**六仓库边界与依赖**](architecture/repo-boundaries.md)：craft / craft-common / craft-capability / craft-workbench / craft-eval / craft-marketplace 的职责、依赖图与不可违反的边界规则。**问跨仓依赖时先读这一篇。**
+- [**包级分层与存储契约：目标设计**](architecture/dependency-design.md)：当前依赖图的三处硬伤（契约层指向适配器、store 契约与实现焊死、knowledge→memory 假边）与证据、目标分层、端口形状、迁移顺序。**问"依赖图对不对/顶层设计"时先读这一篇。**
+- [**能力包与插件包：边界、遗留设计与通用注册**](architecture/capability-pack-design.md)：`craft/plugins/` 的定位、每加一个产品要改八处的根因、`CapabilityPack`/`ProductDescriptor` 推导方案与 `CRAFT_CAPABILITY_PACKS` 第三方接入。**问"加新能力/插件要不要改 craft"时先读这一篇。**
+- [**领域概念与归属**](domain/concepts.md)：每个领域词的定义位置、代码落点、归属仓库与禁用说法；`craft-context` 三义的区别。
+- [**依赖政策**](standards/dependency-policy.md)：npm-only 边界、版本规则、本地 Verdaccio 联调与强制审计。
+- [**质量工具与 CI**](standards/quality-tooling.md)：六仓现状、已创建但未启用的 CI/Biome/Changesets 文件、registry 阻塞项。
+- [临时与备份产物清理清单](architecture/cleanup-inventory.md)：待删除项分类与确认状态。
 - [跨轮经历学习方案](architecture/context-learning-episodes.zh-CN.md)：跨轮、跨会话的价值判断与项目和全局候选治理；当前实现及限制见[交互候选与 Trace](technical/modules/interaction-learning-and-trace.md)。
-- [**决策记录（ADR）**](adr/README.md)：11 条"已决定、不应重新争论"的架构决策及其索引。**这 11 条此前没有任何地方引用**——写进目录但没人索引的决策与没写下来的决策一样会被忘掉，所以新增 ADR 时同时在索引里加一行。
+- [**决策记录（ADR）**](adr/README.md)：42 条"已决定、不应重新争论"的架构决策及其索引。写进目录但没人索引的决策与没写下来的决策一样会被忘掉，所以新增 ADR 时同时在索引里加一行。
 
 文档区分“已实现接口/机制”“真实链路已验收”和“目标/待实现”。v0.12.13 的本地接口与测试已实现；真实平台 OS 沙箱、Secret Broker、OTLP 部署、远程 A2A 和多人同步仍须由对应 Adapter 提供独立证明。有代码、100% 单元覆盖率、真实平台安全与业务质量是不同证据。
 - [联邦委派与受限多 Agent 运行时](technical/modules/federated-delegation-runtime.zh-CN.md)

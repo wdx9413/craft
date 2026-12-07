@@ -32,7 +32,9 @@ export function projectIdentityFromRoot(root: string, userNamedId?: string): Jso
   const localPath = resolve(root);
   let canonicalPath = realpathSync(localPath);
   if (!statSync(canonicalPath).isDirectory()) throw new Error("project_root must be a directory");
-  const gitOptions = { encoding: "utf8" as const, stdio: ["ignore", "pipe", "pipe"] as ["ignore", "pipe", "pipe"], timeout: 2_000, env: { ...process.env, LC_ALL: "C" } };
+  const configuredGitTimeout = Number(process.env.CRAFT_GIT_TIMEOUT_MS ?? 2_000);
+  const gitTimeout = Number.isFinite(configuredGitTimeout) ? Math.max(2_000, Math.min(60_000, configuredGitTimeout)) : 2_000;
+  const gitOptions = { encoding: "utf8" as const, stdio: ["ignore", "pipe", "pipe"] as ["ignore", "pipe", "pipe"], timeout: gitTimeout, env: { ...process.env, LC_ALL: "C" } };
   try { canonicalPath = realpathSync(execFileSync("git", ["-C", canonicalPath, "rev-parse", "--show-toplevel"], gitOptions).trim()); }
   catch (error) {
     const failure = error as NodeJS.ErrnoException & { status?: number; stderr?: string };

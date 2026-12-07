@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { captureGlobalInsight, correctGlobalInsight } from "../../craft-capability/capability/craft-experience/global-insight.ts";
+import { captureGlobalInsight, correctGlobalInsight } from "@craft/capability-experience/global-insight";
 import { craftPaths } from "../core/infrastructure/paths.ts";
 import { CraftStore } from "../core/infrastructure/store.ts";
 import { CraftService } from "../core/service.ts";

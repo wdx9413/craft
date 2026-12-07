@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { access, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { releaseProductVersion, RELEASE_PRODUCTS } from "../../core/release-catalog.ts";
+import { INDEPENDENT_MCP_PRODUCTS, releaseProductVersion, RELEASE_PRODUCTS } from "../../core/release-catalog.ts";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 
@@ -94,7 +94,7 @@ for (const product of componentProducts) {
         for (const group of groups) {
           for (const handler of group.hooks) {
           assert.equal(handler.type, "command", `${name} Hook handlers must use the portable command type`);
-          assert.equal(handler.command, `node "\${PLUGIN_ROOT}/dist/plugin/craft-codex-hook.cjs" --member ${product.hookMember}`);
+          assert.equal(handler.command, `bash "\${PLUGIN_ROOT}/hooks/craft-node.sh" "\${PLUGIN_ROOT}/dist/plugin/craft-codex-hook.cjs" --member ${product.hookMember}`);
           if (handler.additionalContextLimit !== undefined) {
             assert.equal(event, "UserPromptSubmit", `${name} Hook context budget is scoped to UserPromptSubmit`);
             assert(Number.isInteger(handler.additionalContextLimit) && Number(handler.additionalContextLimit) >= 0 && Number(handler.additionalContextLimit) <= hookContextLimits[name], `${name} Hook context budget exceeds its limit`);
@@ -127,6 +127,49 @@ for (const product of componentProducts) {
     assert.match(closeoutSource, /^name: craft-context-end$/mu, "the cross-host end-of-session command must keep its public skill name");
     assert.equal(normalizeText(closeoutPacked), normalizeText(closeoutSource), "the Session Closeout Skill must be an exact generated copy");
   }
+}
+
+// Independent MCP products run their own store-less server bundle instead of
+// the shared `craft-mcp.cjs --product …` runtime; they carry no hooks.
+for (const product of INDEPENDENT_MCP_PRODUCTS) {
+  const { name } = product;
+  const independentRoot = join(root, "plugins", name);
+  const codexManifest = JSON.parse(await readFile(join(independentRoot, ".codex-plugin", "plugin.json"), "utf8")) as {
+    name: string; version: string; skills: string; mcpServers: string; hooks?: string;
+  };
+  assert.equal(codexManifest.name, name);
+  assert.equal(codexManifest.version, releaseProductVersion(product));
+  assert.equal(codexManifest.skills, "./skills/");
+  assert.equal(codexManifest.mcpServers, "./.mcp.json");
+  assert.equal(codexManifest.hooks, undefined, `${name} is MCP-only and must not declare hooks`);
+  await access(join(independentRoot, "mcp.json"));
+  await access(join(independentRoot, ".mcp.json"));
+  await access(join(independentRoot, "plugin.json"));
+  await access(join(independentRoot, "dist", "plugin", `${name}.cjs`));
+
+  const claudeManifest = JSON.parse(await readFile(join(independentRoot, ".claude-plugin", "plugin.json"), "utf8")) as {
+    name: string; version: string; hooks?: string; mcpServers: Record<string, { command: string; args: string[] }>;
+  };
+  assert.equal(claudeManifest.name, name);
+  assert.equal(claudeManifest.version, releaseProductVersion(product));
+  assert.equal(claudeManifest.hooks, undefined, `${name} is MCP-only and must not declare hooks`);
+  assert.match(claudeManifest.mcpServers[name]?.command ?? "", /node/);
+  assert.deepEqual(claudeManifest.mcpServers[name]?.args, [`\${CLAUDE_PLUGIN_ROOT}/dist/plugin/${name}.cjs`]);
+
+  const portable = JSON.parse(await readFile(join(independentRoot, "plugin.json"), "utf8")) as {
+    name: string; version: string; extensions?: unknown;
+  };
+  assert.equal(portable.name, name);
+  assert.equal(portable.version, releaseProductVersion(product));
+  assert.equal(portable.extensions, undefined, `${name} has no hooks and needs no extensions block`);
+
+  const dotMcp = JSON.parse(await readFile(join(independentRoot, ".mcp.json"), "utf8")) as {
+    mcpServers: Record<string, { command: string; args: string[] }>;
+  };
+  assert.deepEqual(dotMcp.mcpServers[name]?.args, [`dist/plugin/${name}.cjs`]);
+  const sourceSkill = await readFile(join(root, "skills", name, "SKILL.md"), "utf8");
+  const packedSkill = await readFile(join(independentRoot, "skills", name, "SKILL.md"), "utf8");
+  assert.equal(normalizeText(packedSkill), normalizeText(sourceSkill));
 }
 
 const sourceSkill = await readFile(join(root, "skills", "craft-route", "SKILL.md"), "utf8");

@@ -14,6 +14,7 @@ import { ASSET_KIND_DOMAIN } from "./types.ts";
 import { GOVERNANCE_KIND } from "./storage.ts";
 import { validateVerdict, type VerdictValidation } from "./verdict.ts";
 import { effectScore } from "./use-ledger.ts";
+import { getWorldEntity, listWorldRelations } from "./world-model.ts";
 
 export const PROMOTION_KIND = "self_evolution_promotion";
 
@@ -27,10 +28,13 @@ export interface AccumulateInput {
   readonly scenario_key: string;
   readonly scenario_keys?: readonly string[];
   readonly subject_refs?: readonly string[];
+  readonly world_entity_refs?: readonly string[];
+  readonly world_relation_refs?: readonly string[];
   readonly scope_envelope: ScopeEnvelope;
   readonly source_refs?: readonly JsonObject[];
   readonly evidence_refs?: readonly string[];
   readonly now?: string;
+  readonly content_ref?: JsonObject;
 }
 
 export interface FeedbackInput {
@@ -139,6 +143,8 @@ export function accumulateCandidate(store: SelfEvolutionStore, input: Accumulate
     scenario_key: input.scenario_key,
     scenario_keys: input.scenario_keys ?? [input.scenario_key],
     subject_refs: strings(input.subject_refs).slice(0, 50),
+    world_entity_refs: strings(input.world_entity_refs).slice(0, 50),
+    world_relation_refs: strings(input.world_relation_refs).slice(0, 50),
     domain: ASSET_KIND_DOMAIN[input.asset_kind],
     scope_envelope: input.scope_envelope,
     status: "candidate",
@@ -147,6 +153,7 @@ export function accumulateCandidate(store: SelfEvolutionStore, input: Accumulate
     evidence_refs: strings(input.evidence_refs).slice(0, 50),
     evaluation_refs: [],
     promotion_refs: [],
+    ...(input.content_ref ? { content_ref: input.content_ref } : {}),
     history: [{ type: "accumulation", at: now }],
     feedback: [],
     created_at: now,
@@ -162,6 +169,34 @@ export function getRecord(store: SelfEvolutionStore, id: string): GovernanceReco
 
 export function listRecords(store: SelfEvolutionStore, limit = 1_000): GovernanceRecord[] {
   return store.list(GOVERNANCE_KIND, limit, undefined, false) as unknown as GovernanceRecord[];
+}
+
+/**
+ * Attach a human-readable Markdown `content_ref` to an existing governance
+ * record. This is an audited mutation: it appends a history event and bumps the
+ * record version, rather than silently overwriting the same version.
+ *
+ * The record body is never inlined here — only the content_ref and its digest
+ * are stored, preserving the content-free governance boundary.
+ */
+export function attachContentRef(
+  store: SelfEvolutionStore,
+  input: { readonly id: string; readonly content_ref: JsonObject; readonly now?: string },
+): GovernanceRecord {
+  const id = text(input.id);
+  if (!id) throw new Error("candidate id is required");
+  const ref = input.content_ref;
+  if (!ref || typeof ref !== "object" || Array.isArray(ref)) throw new Error("content_ref must be an object");
+  if (text(String(ref.format)) !== "markdown" || !text(String(ref.path)) || !text(String(ref.digest))) {
+    throw new Error("content_ref must reference a Markdown body with path and digest");
+  }
+  const record = getRecord(store, id);
+  if (!record) throw new Error("content entry not found");
+  if (record.status === "revoked") throw new Error("revoked self-evolution record cannot transition");
+  const now = input.now ?? new Date().toISOString();
+  const event: JsonObject = { type: "content_ref.attached", at: now, path_digest: stable(String(ref.path)), content_digest: text(String(ref.digest)) };
+  const next = append({ ...record, content_ref: ref }, event, now);
+  return save(store, next);
 }
 
 function append(record: GovernanceRecord, event: JsonObject, now: string): GovernanceRecord {
@@ -213,7 +248,24 @@ export function promoteProject(
   const now = args.now ?? new Date().toISOString();
   const status: SelfEvolutionStatus = validation.allowed ? "project_current" : "diagnostic";
   const event = { type: "evaluation", status, evidence_ref: text(verdict?.evidence_ref), evidence_digest: evaluation };
+  const simEvent = {
+    type: "sim.experience",
+    at: now,
+    rationale: validation.allowed ? "verdict passed project promotion gates" : `verdict rejected: ${validation.reasons.join("; ")}`,
+    expected_effect: validation.allowed ? "reuse this asset in project-scoped work" : "keep candidate for repair and revalidation",
+    observed_effect: null,
+    evaluation_context: {
+      contract_id: text(verdict?.contract_id) || undefined,
+      verifier: text(verdict?.verifier) || undefined,
+      held_out: verdict?.held_out === true,
+      scenario_key: record.scenario_key,
+      scope: record.scope_envelope,
+      candidate_digest: record.content_digest,
+      candidate_version: record.version,
+    },
+  };
   let next = record.status === status ? append(record, event, now) : projectTransition(record, status, event, now);
+  next = append(next, simEvent, now);
   next = {
     ...next,
     evaluation_refs: evaluation && !next.evaluation_refs.includes(evaluation) ? [...next.evaluation_refs, evaluation] : next.evaluation_refs,
@@ -295,11 +347,11 @@ export function feedback(store: SelfEvolutionStore, input: FeedbackInput): Gover
 
   if (input.status === "revoked") {
     const next = append(record, event, now);
-    return save(store, { ...next, status: "revoked", feedback: [...feedbackRecords(record), event] });
+    return save(store, { ...next, status: "revoked", feedback: [...feedbackRecords(record), event, simFeedbackEvent(event, input.reason)] });
   }
   if (input.status === "degraded") {
     const next = record.status === "degraded" ? append(record, event, now) : projectTransition(record, "degraded", event, now);
-    return save(store, { ...next, feedback: [...feedbackRecords(record), event] });
+    return save(store, { ...next, feedback: [...feedbackRecords(record), event, simFeedbackEvent(event, input.reason)] });
   }
 
   const identities = new Set(confirmedIdentities(record));
@@ -308,8 +360,24 @@ export function feedback(store: SelfEvolutionStore, input: FeedbackInput): Gover
     ? "project_confirmed"
     : record.status;
   let next = record.status === nextStatus ? append(record, event, now) : projectTransition(record, nextStatus, event, now);
-  next = { ...next, feedback: [...feedbackRecords(record), event] };
+  next = { ...next, feedback: [...feedbackRecords(record), event, simFeedbackEvent(event, input.reason)] };
   return save(store, next);
+}
+
+function simFeedbackEvent(event: JsonObject, reason: string | undefined): JsonObject {
+  return {
+    type: "sim.feedback",
+    status: event.status,
+    at: event.at,
+    rationale: text(reason) || `receipt-bound ${String(event.status)} feedback`,
+    expected_effect: "observed outcome should guide future reuse and revalidation",
+    observed_effect: String(event.status),
+    evaluation_context: {
+      verifier: "host-feedback",
+      held_out: false,
+      scope: undefined,
+    },
+  };
 }
 
 
@@ -387,7 +455,18 @@ function projectIdOf(record: GovernanceRecord): string[] {
   return [...(record.scope_envelope.project_ids ?? [])];
 }
 
-function scopeMatches(record: GovernanceRecord, target: ScopeEnvelope, includeGlobal: boolean, canaryProjectIds: readonly string[]): boolean {
+export function scopeMatches(record: GovernanceRecord, target: ScopeEnvelope, includeGlobal: boolean, canaryProjectIds: readonly string[]): boolean {
+  if (!scopeMatchesTarget(record, target, includeGlobal, canaryProjectIds)) return false;
+  return scopeMatchesAudience(record, target) && scopeMatchesPurpose(record, target) && scopeMatchesRetention(record, target)
+    && scopeMatchesTenant(record, target) && scopeMatchesCustody(record, target);
+}
+
+function scopeMatchesCustody(record: GovernanceRecord, target: ScopeEnvelope): boolean {
+  if (!target.custody) return true;
+  return record.scope_envelope.custody === target.custody;
+}
+
+function scopeMatchesTarget(record: GovernanceRecord, target: ScopeEnvelope, includeGlobal: boolean, canaryProjectIds: readonly string[]): boolean {
   if (record.scope_envelope.visibility === "global") {
     if (!includeGlobal) return false;
     if (record.status === "global_canary") {
@@ -402,8 +481,60 @@ function scopeMatches(record: GovernanceRecord, target: ScopeEnvelope, includeGl
   return projectIdOf(record).some(id => targetProjects.has(id));
 }
 
+function scopeMatchesAudience(record: GovernanceRecord, target: ScopeEnvelope): boolean {
+  const targetAudience = target.audience ?? [];
+  if (!targetAudience.length) return true;
+  const recordAudience = record.scope_envelope.audience ?? [];
+  return targetAudience.every(audience => recordAudience.includes(audience));
+}
+
+function scopeMatchesPurpose(record: GovernanceRecord, target: ScopeEnvelope): boolean {
+  const targetPurpose = target.purpose ?? [];
+  if (!targetPurpose.length) return true;
+  const recordPurpose = record.scope_envelope.purpose ?? [];
+  return targetPurpose.every(purpose => recordPurpose.includes(purpose));
+}
+
+function scopeMatchesRetention(record: GovernanceRecord, target: ScopeEnvelope): boolean {
+  const targetRetention = target.retention ?? [];
+  if (!targetRetention.length) return true;
+  const recordRetention = record.scope_envelope.retention ?? [];
+  return targetRetention.every(retention => recordRetention.includes(retention));
+}
+
+function scopeMatchesTenant(record: GovernanceRecord, target: ScopeEnvelope): boolean {
+  const targetTenant = target.tenant_id;
+  if (!targetTenant) return true;
+  return record.scope_envelope.tenant_id === targetTenant;
+}
+
 function reusable(record: GovernanceRecord): boolean {
   return REUSABLE_PROJECT.includes(record.status) || REUSABLE_GLOBAL.includes(record.status) || record.status === "global_canary";
+}
+
+function worldRefsUsable(store: SelfEvolutionStore, record: GovernanceRecord,
+  relations: ReadonlyMap<string, { status: string }>): boolean {
+  for (const id of record.world_entity_refs ?? []) {
+    const entity = getWorldEntity(store, id);
+    if (!entity || ["revoked", "stale", "merged", "needs_review"].includes(entity.status)) return false;
+  }
+  for (const id of record.world_relation_refs ?? []) {
+    const relation = relations.get(id);
+    if (!relation || relation.status !== "active") return false;
+  }
+  return true;
+}
+
+/** A routeable asset must explain why it changed, what it expected and where it applies. */
+export function hasCompleteSim(record: GovernanceRecord): boolean {
+  return (record.history ?? []).some(event => {
+    const type = text(event.type);
+    if (!type.startsWith("sim.")) return false;
+    if (!text(event.rationale) || !text(event.expected_effect)) return false;
+    const context = event.evaluation_context;
+    return Boolean(context && typeof context === "object" && !Array.isArray(context)
+      && text((context as JsonObject).verifier) && text((context as JsonObject).scenario_key));
+  });
 }
 
 export function search(store: SelfEvolutionStore, input: SearchInput): SelfEvolutionReceipt {
@@ -412,11 +543,13 @@ export function search(store: SelfEvolutionStore, input: SearchInput): SelfEvolu
   const canary = new Set(input.canary_project_ids ?? []);
   const scenarios = new Set([text(input.scenario_key), ...(input.scenario_keys ?? []).map(item => text(item))].filter(Boolean));
   const subjects = new Set((input.subject_refs ?? []).map(item => text(item)).filter(Boolean));
+  const relations = new Map(listWorldRelations(store, undefined, true).map(relation => [relation.id, relation]));
   const rows = listRecords(store)
     .filter(record => record.content_digest
       && (scenarios.has(record.scenario_key) || (record.scenario_keys ?? []).some(key => scenarios.has(key))))
     .filter(record => subjects.size === 0 || (record.subject_refs ?? []).some(ref => subjects.has(ref)))
     .filter(record => reusable(record))
+    .filter(record => worldRefsUsable(store, record, relations))
     .filter(record => scopeMatches(record, input.scope_envelope, input.include_global === true, [...canary]))
     .sort((left, right) => {
 

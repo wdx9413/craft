@@ -4,14 +4,13 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { CraftStore } from "../../craft-common/packages/craft-common-store-local/src/store.ts";
-import { craftPaths } from "../../craft-common/packages/craft-common-store-local/src/paths.ts";
+import { CraftStore } from "craft-common-store-local/store";
+import { craftPaths } from "craft-common-store-local/paths";
 import { stableDigest } from "craft-common-base/digest";
 
 test("Notes migration CLI previews a snapshot, applies a digest and supports retry", async () => {
   const root = mkdtempSync(join(tmpdir(), "notes-command-"));
   const localScript = join(process.cwd(), "scripts", "notes-storage-migration.ts");
-  const loader = join(process.cwd(), "tests", "helpers", "notes-source-loader.mjs");
   try {
     const project = join(root, "project"); mkdirSync(project);
     const projectId = `project:${"e".repeat(64)}`;
@@ -23,14 +22,14 @@ test("Notes migration CLI previews a snapshot, applies a digest and supports ret
       store.save("craft_notes_location", "unknown", { path: "/unassigned" });
     } finally { store.close(); }
     function run(extra: string[]) {
-      return spawnSync(process.execPath, ["--experimental-strip-types", "--import", loader, localScript, `--data-root=${root}`, ...extra], { encoding: "utf8" });
+      return spawnSync(process.execPath, ["--experimental-strip-types", localScript, `--data-root=${root}`, ...extra], { encoding: "utf8" });
     }
     const unknown = run(["--unknown"]);
     assert.notEqual(unknown.status, 0); assert.match(unknown.stderr, /Usage/u);
     const digestWithoutApply = run(["--digest=sha256:invalid"]);
     assert.notEqual(digestWithoutApply.status, 0); assert.match(digestWithoutApply.stderr, /only accepted with --apply/u);
     const badRoot = join(root, "bad-root"); mkdirSync(join(badRoot, "db", "craft.db"), { recursive: true });
-    const nonFile = spawnSync(process.execPath, ["--experimental-strip-types", "--import", loader, localScript, `--data-root=${badRoot}`], { encoding: "utf8" });
+    const nonFile = spawnSync(process.execPath, ["--experimental-strip-types", localScript, `--data-root=${badRoot}`], { encoding: "utf8" });
     assert.notEqual(nonFile.status, 0); assert.match(nonFile.stderr, /existing regular database/u);
     const invalid = run(["--apply"]);
     assert.notEqual(invalid.status, 0); assert.match(invalid.stderr, /requires the digest/u);

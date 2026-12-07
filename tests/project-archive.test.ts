@@ -6,7 +6,7 @@ import test from "node:test";
 import { createProjectArchive, projectArchiveRestoreRoot, retireProjectArchive, restoreProjectArchive, verifyProjectArchive } from "../core/application/project-archive.ts";
 import { STORAGE_OWNERS } from "../core/infrastructure/owned-catalog.ts";
 import { craftPaths } from "../core/infrastructure/paths.ts";
-import { CraftStore } from "../../craft-common/packages/craft-common-store-local/src/store.ts";
+import { CraftStore } from "craft-common-store-local/store";
 import { CraftService } from "../core/application/craft-service.ts";
 import { TOOLS } from "../core/mcp/tool-catalog.ts";
 

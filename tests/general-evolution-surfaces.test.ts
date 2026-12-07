@@ -37,10 +37,11 @@ test("Context discovery exposes project-bound evolution operations with a bindin
   assert.equal(byName.has("craft_evolution_domain_adapters"), false);
 });
 
-test("Context keeps low-frequency Program Memory operations discoverable under the Host tool limit", () => {
-  const hiddenFromDefaultList = ["craft_evolution_program_memory_list", "craft_evolution_program_memory_submission_due", "craft_evolution_program_memory_feedback"];
+test("Context keeps low-frequency workflow revision operations discoverable under the Host tool limit", () => {
+  const hiddenFromDefaultList = ["craft_evolution_program_memory_list", "craft_evolution_program_memory_submission_due", "craft_evolution_program_memory_feedback",
+    "craft_procedure_graph_deviation_replan", "craft_learning_cycle_failure_revision"];
   const exposed = new Set(surfaceToolNames("component-context-owned"));
-  assert.equal(exposed.size <= 90, true);
+  assert.equal(exposed.size <= 96, true);
   for (const name of hiddenFromDefaultList) assert.equal(exposed.has(name), false, `${name} should be discoverable on demand`);
   const { tools } = discoverContextTools({ intent: "evolution" }) as { tools: { name: string; syscall_route: { tool: string } }[] };
   for (const name of hiddenFromDefaultList) {

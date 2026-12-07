@@ -148,7 +148,8 @@ test("keeps the shared helpers from widening what a caller refuses", async () =>
   // `project-knowledge.ts` guards four terms instead of six and returns nothing.
   // The capability packages moved out of this checkout; their guards live in
   // the sibling source repository the installed packages are built from.
-  const capabilityRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../craft-capability/capability");
+  // Flattened layout: packages live directly under craft-capability/.
+  const capabilityRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../craft-capability");
   if (!existsSync(capabilityRoot)) {
     // The capability source checkout is optional; the guards it owns are still
     // exercised by the installed-package tests. Skip rather than fail here.

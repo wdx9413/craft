@@ -16,8 +16,19 @@ function walk(directory: string): void {
     }
   }
 }
-for (const directory of ["common", "core", "capability", "adapters", "bin", "scripts/release"]) walk(resolve(root, directory));
+// The sibling `common/` and `capability/` source trees moved to their own
+// repositories; scanning them here would silently audit nothing. This audit now
+// covers only what this repository owns. Cross-repository boundaries are checked
+// by `audit-cross-repo.ts`.
+for (const directory of ["core", "adapters", "bin", "scripts/release"]) {
+  const path = resolve(root, directory);
+  if (!existsSync(path)) throw new Error(`layer audit: expected source directory is missing: ${directory}`);
+  walk(path);
+}
 const packageExports: Record<string, string> = {};
+// Local package sources only exist when a sibling checkout is linked in for
+// development. When absent, every Craft package resolves from node_modules and
+// is treated as external below.
 for (const directory of ["common", "capability"]) {
   const directoryPath = resolve(root, directory);
   if (!existsSync(directoryPath)) continue;

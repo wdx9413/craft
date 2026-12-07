@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { ContentRef } from "craft-common-store-local/content-store";
 
 export type JsonObject = Record<string, unknown>;
 export interface SelfEvolutionStore {
@@ -68,6 +69,7 @@ export function selfEvolutionAccumulate(store: SelfEvolutionStore, args: JsonObj
   const id = contentId(args, scopeId);
   const existing = store.find(CONTENT_KIND, id, undefined, false);
   if (existing) return existing;
+  const contentRef = args.content_ref as ContentRef | undefined;
   const entry: JsonObject = {
     id,
     statement_digest: digest(statement),
@@ -75,6 +77,7 @@ export function selfEvolutionAccumulate(store: SelfEvolutionStore, args: JsonObj
     domain,
     project_scope_id: scopeId,
     source_refs: Array.isArray(args.source_refs) ? args.source_refs.slice(0, 20) : [],
+    ...(contentRef ? { content_ref: contentRef } : {}),
     status: "candidate",
     created_at: new Date().toISOString(),
     history: [{ type: "accumulation", at: new Date().toISOString() }],

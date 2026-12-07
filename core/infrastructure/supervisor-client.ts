@@ -56,5 +56,5 @@ export class SupervisorClient {
   contextClaim(args: JsonObject): Promise<JsonObject> { return this.call("POST", "/context/claim", args); }
   contextRelease(args: JsonObject): Promise<JsonObject> { return this.call("POST", "/context/release", args); }
   contextStart(args: JsonObject): Promise<JsonObject> { return this.call("POST", "/context/start", args); }
-  contextEnd(args: JsonObject): Promise<JsonObject> { return this.call("POST", "/context/end", args); }
+  contextEnd(args: JsonObject, timeoutMs?: number): Promise<JsonObject> { return this.call("POST", "/context/end", args, timeoutMs); }
 }

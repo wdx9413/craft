@@ -1,4 +1,5 @@
 export * from "./types.ts";
+export * from "./ontology.ts";
 export * from "./verdict.ts";
 export * from "./governance.ts";
 export * from "./global.ts";
@@ -10,3 +11,5 @@ export * from "./context.ts";
 export * from "./storage.ts";
 export * from "./activation.ts";
 export * from "./use-ledger.ts";
+export * from "./dreaming.ts";
+export * from "./meta-evolution.ts";

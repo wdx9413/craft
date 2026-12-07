@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { CraftStore as LocalCraftStore } from "../../craft-common/packages/craft-common-store-local/src/store.ts";
+import { CraftStore as LocalCraftStore } from "craft-common-store-local/store";
 import { craftPaths } from "../core/infrastructure/paths.ts";
 import type { CraftStore, JsonObject } from "../core/infrastructure/store.ts";
 import { TraceKernel } from "../core/trace-kernel.ts";

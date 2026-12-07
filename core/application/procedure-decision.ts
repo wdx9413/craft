@@ -21,6 +21,47 @@ export function matchesDecisionGuard(raw: unknown, values: JsonObject): boolean 
   return outcomes.includes(false) ? false : outcomes.includes(null) ? null : true;
 }
 
+const DEVIATION_REASONS = new Set(["decision_inputs_or_evaluator_unavailable", "no_unique_matching_edge", "safe_target_state_not_verified"]);
+
+type DeviationInput = {
+  readonly run: JsonObject;
+  readonly node: JsonObject;
+  readonly edges: readonly JsonObject[];
+  readonly values: JsonObject;
+  readonly decisionId: string;
+  readonly requestDigest: string;
+  readonly reason: string;
+  readonly meta: JsonObject;
+  readonly receipt: JsonObject;
+  readonly snapshot: JsonObject;
+};
+
+/** A blocked decision is a graph deviation, not authorization to advance. The
+ * diagnostic is content-free: it carries state handles and digests, never fact
+ * bodies or raw Host output. It is idempotent per decision id. */
+function recordBlockedDeviation(service: CraftService, input: DeviationInput): JsonObject {
+  if (!DEVIATION_REASONS.has(input.reason)) throw new Error("Unsupported graph deviation reason");
+  const id = `procedure_graph_deviation:${input.decisionId}`;
+  const prior = service.store.find("procedure_graph_deviation", id);
+  if (prior) {
+    if (prior.request_digest !== input.requestDigest || prior.reason !== input.reason) throw new Error("Graph deviation idempotency conflict");
+    return prior;
+  }
+  const expectedEdgeIds = input.edges.filter(edge => edge.from === input.node.id).map(edge => String(edge.id)).sort();
+  return service.store.create("procedure_graph_deviation", id, {
+    id, invocation_id: String(input.run.id), scope: input.run.scope, decision_id: input.decisionId,
+    request_digest: input.requestDigest, node_id: String(input.node.id), reason: input.reason,
+    expected_edge_ids: expectedEdgeIds, actual_fact_digest: stableDigest(input.values),
+    fact_values_ref: typeof input.meta.fact_values_ref === "string" ? input.meta.fact_values_ref : null,
+    suggested_edge_id: null, status: "detected", host_execution_authority: false,
+    receipt_id: String(input.receipt.id), snapshot_id: String(input.snapshot.id),
+    graph_state_digest: stableDigest(input.run.graph_state),
+    procedure_id: input.run.procedure_id, procedure_version: Number(input.run.procedure_version),
+    definition_digest: input.run.definition_digest, subscenario_id: input.run.subscenario_id ?? null,
+    content_stored: false,
+  });
+}
+
 /** Selects and advances only a unique edge proved by the current accepted node's evidence. */
 export function procedureDecisionEvaluate(service: CraftService, args: JsonObject): JsonObject {
   return service.store.transaction(() => {
@@ -62,11 +103,19 @@ export function procedureDecisionEvaluate(service: CraftService, args: JsonObjec
       const result = matchesDecisionGuard(guard, values); if (result === null) unknown = true;
       return result === true;
     });
-    if (unknown || matched.length !== 1) return { status: "blocked", reason: unknown ? "decision_inputs_or_evaluator_unavailable" : "no_unique_matching_edge", host_execution_authority: false };
+    if (unknown || matched.length !== 1) {
+      const reason = unknown ? "decision_inputs_or_evaluator_unavailable" : "no_unique_matching_edge";
+      const deviation = recordBlockedDeviation(service, { run, node, edges, values, decisionId, requestDigest, reason, meta, receipt, snapshot });
+      return { status: "blocked", reason, deviation_id: String(deviation.id), host_execution_authority: false };
+    }
     const edge = matched[0]!;
     if (programBound && (edge.predicate_ref || edge.rework === true) && (meta.fact_values_ref !== `artifact:${stableDigest(values)}`
       || !Object.values(object(receipt.output_refs, "accepted outputs")).includes(meta.fact_values_ref))) throw new Error("Decision facts changed after accepted output or lack a digest-pinned artifact");
-    if (edge.rework === true && values.safe_to_retry !== true) return { status: "blocked", reason: "safe_target_state_not_verified", host_execution_authority: false };
+    if (edge.rework === true && values.safe_to_retry !== true) {
+      const deviation = recordBlockedDeviation(service, { run, node, edges, values, decisionId, requestDigest,
+        reason: "safe_target_state_not_verified", meta, receipt, snapshot });
+      return { status: "blocked", reason: "safe_target_state_not_verified", deviation_id: String(deviation.id), host_execution_authority: false };
+    }
     const evidenceId = `procedure_decision:${decisionId}`;
     service.evidenceRecord({ evidence_id: evidenceId, source_type: edge.kind === "human_resume" ? "human" : "program", confidence: "confirmed",
       claim: "The declared guard matched one current graph edge; source facts remain Host-attested.", metadata: {

@@ -218,6 +218,7 @@ declare module "../craft-service.ts" {
     procedureInvocationTransition(args: JsonObject): JsonObject;
     procedureInvocationGet(args: JsonObject): JsonObject;
     procedureInvocationEvaluate(args: JsonObject): JsonObject;
+    procedureGraphDeviationReplan(args: JsonObject): JsonObject;
     experienceProcedurePlan(args: JsonObject): JsonObject;
     experienceProcedureGet(args: JsonObject): JsonObject;
     experienceProcedureList(args?: JsonObject): JsonObject;

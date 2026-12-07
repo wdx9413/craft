@@ -14,4 +14,4 @@
 
 MCP 与 Skill 可以独立使用，Hook 仅是可选的事件接入面。Codex、Claude、dsh 和独立 Skill + MCP 的配置及本地冒烟测试仍沿用各自适配器/插件目录。插件包要在公共包构建后重新打包；旧 `core` 导入路径暂时通过再导出兼容。已有 Craft 数据目录保持原 schema 和迁移备份行为，无需搬迁用户数据。
 
-`.github/workflows/publish.yml` 按公共包、子能力、宿主的方向定义发布顺序；每个新 npm 包还需配置可信发布身份。这里交付的是可部署配置和本地验收脚本，没有执行 npm 发布或远程部署。真实 Codex/Claude/dsh Host 会话、远程身份系统和团队隔离必须分别用目标环境验收。
+`.github/workflows/publish.yml` 曾规划按公共包、子能力、宿主的方向定义发布顺序；当前六个仓库都**没有** `.github/` 目录，这个 workflow 并不存在。发布顺序的实际约定见 [依赖政策](../../standards/dependency-policy.md)。每个新 npm 包还需配置可信发布身份。真实 Codex/Claude/dsh Host 会话、远程身份系统和团队隔离必须分别用目标环境验收。

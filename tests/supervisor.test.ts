@@ -126,6 +126,22 @@ test("local Supervisor owns Host processes across authenticated client calls", a
   } finally { await supervisor.close(); assert.equal((JSON.parse(await readFile(join(f.paths.runtimeDir, "supervisor.json"), "utf8")) as JsonObject).status, "stopped"); await assert.rejects(new SupervisorClient(f.paths).status(), /not running/); f.store.close(); await rm(f.root, { recursive: true, force: true }); }
 });
 
+test("Supervisor quarantines an unparsable lock instead of failing forever", async () => {
+  // A crash mid-write left `supervisor.lock.json` as 151 NUL bytes on 2026-12-07.
+  // JSON.parse threw, the MCP `.catch` reported "failed to start", and the server
+  // could not boot again until a human deleted the file. An unreadable lock has no
+  // owner to honour, so it must be quarantined like a dead owner.
+  const f = await fixture("corrupt-lock"); const lock = join(f.paths.runtimeDir, "supervisor.lock.json");
+  try {
+    await writeFile(lock, Buffer.alloc(151, 0));
+    const supervisor = new LocalSupervisor(f.service, f.paths, { host: "test-host", isProcessAlive: () => false });
+    assert.equal((await supervisor.start(0)).status, "running");
+    await supervisor.close();
+    const recovered = (await readdir(f.paths.runtimeDir)).filter((name) => name.startsWith("supervisor.lock.recovered."));
+    assert.equal(recovered.length, 1, "the corrupt lock is preserved for inspection, not silently deleted");
+  } finally { f.store.close(); await rm(f.root, { recursive: true, force: true }); }
+});
+
 test("Supervisor reclaims only a dead same-host owner and recovers its runs", async () => {
   const f = await fixture("recovery");
   try {

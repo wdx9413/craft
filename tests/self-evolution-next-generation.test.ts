@@ -10,7 +10,7 @@ import { craftPaths } from "../core/infrastructure/paths.ts";
 import { TRUSTED_VERIFIERS, TRUSTED_APPROVERS, validateVerdict, verifySignedApproval, verifySignedVerdict } from "../core/self-evolution/verdict.ts";
 import { activateGlobal, currentActivation, globalVisible, projectGlobalPolicy, rollbackActivation, saveProjectGlobalPolicy } from "../core/self-evolution/activation.ts";
 import { qualifyGlobalCandidate, startGlobalCanary, promoteGlobalCurrent } from "../core/self-evolution/global.ts";
-import { effectScore, hasSuccessfulUse, recordUse } from "../core/self-evolution/use-ledger.ts";
+import { effectScore, effectScoreDetail, hasSuccessfulUse, recordUse } from "../core/self-evolution/use-ledger.ts";
 import { normalizeTaskTrace } from "../core/self-evolution/task-trace.ts";
 import { search, accumulateCandidate } from "../core/self-evolution/governance.ts";
 import { revokeRecord } from "../core/self-evolution/governance.ts";
@@ -181,6 +181,10 @@ test("ticket 18/19: activation pointer, project policy and use ledger", async ()
     recordUse(store, { ...useInput, stage: "outcome" });
     assert.equal(hasSuccessfulUse(store, record.id), true);
     assert.equal(effectScore(store, record.id), 1);
+    const detail = effectScoreDetail(store, record.id);
+    assert.equal(detail.score, 1);
+    assert.equal(detail.sample_count, 1);
+    assert.equal(detail.confidence, 0.2);
     const handlers = createSelfEvolutionToolHandlers(craftPaths(join(root, "data")));
     assert.equal(typeof handlers.craft_self_evolution_activation, "function");
     assert.equal(typeof handlers.craft_self_evolution_use, "function");
@@ -217,7 +221,7 @@ test("ticket 13: verdict signature negative branches", async () => {
 
   const approval = {
     approver: "craft-approval", approver_key_id: "craft-approval", approval_signature: signature,
-    approved_scope: { visibility: "global" }, approved_at: "2026-12-01T00:00:00.000Z", expires_at: "2026-12-02T00:00:00.000Z",
+    approved_scope: { visibility: "global" }, approved_at: "2099-12-01T00:00:00.000Z", expires_at: "2099-12-02T00:00:00.000Z",
   } as ApprovalSignature;
   const approvalPayload = stableCanonical({
     approver: approval.approver, approver_key_id: approval.approver_key_id, approved_scope: approval.approved_scope,

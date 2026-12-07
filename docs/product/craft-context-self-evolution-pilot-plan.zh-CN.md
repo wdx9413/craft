@@ -2,6 +2,8 @@
 
 状态：规划基线，待实施。
 
+> 当前进度：Claude Code / Codex CLI 各完成 2 任务/臂的真实 `host-smoke`，enable 召回随机治理记忆、disable 回答 `UNKNOWN`；正式 10 任务配对与 craft-eval `eligible/rejected/inconclusive` 尚未完成。状态以 [当前状态与文档对账](craft-context-self-evolution-status.zh-CN.md) 为准。Host 组合不再只限 Codex：代码已有 `two_cli_hosts=codex+claude` 门，legacy `two_hosts=codex+orca` 仅作兼容记录。
+
 ## 目标
 
 在 Codex `craft-context` 插件上，建立真实 Host 的 Reference Pilot，证明启用/关闭插件对 coding 任务的效果、成本、稳定性和安全边界。本阶段终点是 `Reference Pilot eligible`，不是机制完成、不是发布就绪。

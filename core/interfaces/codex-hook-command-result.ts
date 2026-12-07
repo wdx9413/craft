@@ -8,6 +8,7 @@ const MAX_TRANSCRIPT_TAIL_BYTES = 512 * 1024;
 type HookInput = Record<string, unknown>;
 export const NATIVE_ASYNC_COMPLETION = Symbol("craft-native-async-completion");
 const verifiedCodexCompletions = new WeakSet<object>();
+const verifiedClaudeCompletions = new WeakSet<object>();
 
 export function isVerifiedCodexCommandCompletion(input: object): boolean {
   return verifiedCodexCompletions.has(input);
@@ -15,6 +16,17 @@ export function isVerifiedCodexCommandCompletion(input: object): boolean {
 
 export function carryVerifiedCodexCommandCompletion(source: object, target: object): void {
   if (verifiedCodexCompletions.has(source)) verifiedCodexCompletions.add(target);
+}
+
+/** Claude's native terminal receipt (see withClaudeCommandResult) is normalized to
+ * `{ status: "passed" | "failed" }`. Only a payload this module produced carries
+ * the marker, so a caller-supplied `status` is never treated as Host evidence. */
+export function isVerifiedClaudeCommandCompletion(input: object): boolean {
+  return verifiedClaudeCompletions.has(input);
+}
+
+export function carryVerifiedClaudeCommandCompletion(source: object, target: object): void {
+  if (verifiedClaudeCompletions.has(source)) verifiedClaudeCompletions.add(target);
 }
 type CommandCompletion = {
   type?: string;
@@ -107,7 +119,9 @@ export function withClaudeCommandResult(input: HookInput, claudeHome: string): H
     const path = relative(projects, realpathSync(transcript));
     if (isAbsolute(path) || path === ".." || path.startsWith(`..${sep}`)) return input;
     realpathSync(cwd);
-    return { ...input, hook_event_name: "PostToolUse", tool_response: { status: failed ? "failed" : "passed" } };
+    const completed = { ...input, hook_event_name: "PostToolUse", tool_response: { status: failed ? "failed" : "passed" } };
+    verifiedClaudeCompletions.add(completed);
+    return completed;
   } catch { /* Missing or incompatible Host identity leaves verification unknown. */ }
   return input;
 }
@@ -178,8 +192,11 @@ export function nativeAsyncVerificationResults(input: HookInput, hostHome: strin
       });
       if (completedIndex < 0 || edits.some(edit => edit > origin && edit < completedIndex)) return [];
       const status = nativeTaskNotification(turn[completedIndex]!)?.match(/<status>(completed|failed)<\/status>/u)?.[1];
-      return status ? [{ ...input, [NATIVE_ASYNC_COMPLETION]: true, prompt_id: record.promptId, turn_id: record.promptId, hook_event_name: "PostToolUse", tool_name: "Bash", tool_use_id: call.id,
-        tool_input: { command: call.input.command }, tool_response: { status: status === "completed" ? "passed" : "failed" } }] : [];
+      if (!status) return [];
+      const completion = { ...input, [NATIVE_ASYNC_COMPLETION]: true, prompt_id: record.promptId, turn_id: record.promptId, hook_event_name: "PostToolUse", tool_name: "Bash", tool_use_id: call.id,
+        tool_input: { command: call.input.command }, tool_response: { status: status === "completed" ? "passed" : "failed" } };
+      verifiedClaudeCompletions.add(completion);
+      return [completion];
     });
   } catch { return []; }
 }

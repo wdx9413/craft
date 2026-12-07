@@ -60,7 +60,7 @@ if (!Array.isArray(manifest.groups) || manifest.groups.length === 0) {
   throw new Error("tests/coverage-gates.json must define at least one group");
 }
 
-const selection = parseGroupArguments(process.argv.slice(2));
+const selection = parseGroupArguments(process.argv.slice(2).filter(argument => argument !== "--full"));
 if (selection.list) {
   for (const group of manifest.groups) console.log(group.name);
   process.exit(0);

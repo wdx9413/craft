@@ -2,6 +2,8 @@
 
 状态：计划基线（基于 ADR-0041 / ADR-0042 / pilot plan / ideal-state gaps）。
 
+> 当前代码/证据状态以 [Craft Context 自进化当前状态与文档对账](craft-context-self-evolution-status.zh-CN.md) 为准。本文保留设计意图与阶段划分；其中“当前能力盘点/主要缺口”可能落后于代码。
+
 ## 1. 目标与非目标
 
 ### 目标

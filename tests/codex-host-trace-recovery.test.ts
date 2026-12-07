@@ -11,7 +11,7 @@ import { CodexHookBridge } from "../core/codex-hook-bridge.ts";
 import { CraftStore, type JsonObject } from "../core/infrastructure/store.ts";
 import { craftPaths } from "../core/infrastructure/paths.ts";
 import { withCodexCommandResult } from "../core/interfaces/codex-hook-command-result.ts";
-import { codexHostTraceCapabilities, isCodexHostTraceToolEvent } from "../core/interfaces/codex-host-trace-capture.ts";
+import { codexHostTraceCapabilities, isHostTraceToolEvent } from "../core/interfaces/codex-host-trace-capture.ts";
 import { codexProjectScope } from "../core/interfaces/codex-hook-bridge.ts";
 import { CraftService } from "../core/service.ts";
 import { McpServer } from "../core/mcp.ts";
@@ -102,26 +102,32 @@ test("a late verified Stop can upgrade an interrupted unverified recovery", asyn
   } finally { await f.close(); }
 });
 
-test("Codex Host event recognition requires a supported native PostToolUse tool", () => {
-  assert.equal(isCodexHostTraceToolEvent({
+test("Host event recognition requires a supported native PostToolUse tool", () => {
+  assert.equal(isHostTraceToolEvent({
     session_host: "codex", hook_event_name: "PostToolUse", tool_name: "Bash",
   }), true);
-  assert.equal(isCodexHostTraceToolEvent({
+  assert.equal(isHostTraceToolEvent({
     session_host: "codex", hook_event_name: "PostToolUse", tool_name: "mcp__browser__navigate",
   }), true);
-  assert.equal(isCodexHostTraceToolEvent({
+  assert.equal(isHostTraceToolEvent({
     session_host: "claude", hook_event_name: "PostToolUse", tool_name: "Bash",
+  }), true);
+  assert.equal(isHostTraceToolEvent({
+    session_host: "claude", hook_event_name: "PostToolUse", tool_name: "mcp__browser__navigate",
+  }), true);
+  assert.equal(isHostTraceToolEvent({
+    session_host: "orca", hook_event_name: "PostToolUse", tool_name: "Bash",
   }), false);
-  assert.equal(isCodexHostTraceToolEvent({
+  assert.equal(isHostTraceToolEvent({
     session_host: "codex", hook_event_name: "Stop", tool_name: "Bash",
   }), false);
-  assert.equal(isCodexHostTraceToolEvent({
+  assert.equal(isHostTraceToolEvent({
     session_host: "codex", hook_event_name: "PostToolUse", tool_name: "Browser",
   }), false);
-  assert.equal(isCodexHostTraceToolEvent({
+  assert.equal(isHostTraceToolEvent({
     session_host: "codex", hook_event_name: "PostToolUse", tool_name: "mcp__browser__navigate page",
   }), false);
-  assert.equal(isCodexHostTraceToolEvent({
+  assert.equal(isHostTraceToolEvent({
     session_host: "codex", hook_event_name: "PostToolUse", tool_name: undefined,
   }), false);
 });
@@ -257,7 +263,7 @@ test("automatic recovery ignores unsupported or unverified terminal identity", a
   try {
     const scope = codexProjectScope(f.projectRoot)!;
     const input = { ...base(f, "session", "turn"), hook_event_name: "Stop" };
-    assert.equal(f.bridge.traceCapture.captureAutomaticRecoveryCandidate({ ...input, session_host: "claude" }, scope, null).reason_code, "unsupported_host_event");
+    assert.equal(f.bridge.traceCapture.captureAutomaticRecoveryCandidate({ ...input, session_host: "orca" }, scope, null).reason_code, "unsupported_host_event");
     assert.equal(f.bridge.traceCapture.captureAutomaticRecoveryCandidate(input, null, null).reason_code, "terminal_verification_not_passed");
     assert.equal(f.bridge.traceCapture.captureAutomaticRecoveryCandidate({ ...input, stop_hook_active: true }, scope, null).reason_code, "continuation_already_active");
     assert.equal(f.bridge.traceCapture.captureAutomaticRecoveryCandidate(input, scope, null).reason_code, "terminal_verification_not_passed");

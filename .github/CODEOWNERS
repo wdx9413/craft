@@ -1,0 +1,16 @@
+# CODEOWNERS
+#
+# Every repository needs at least one owner before branch protection can require
+# review. The placeholder below must be replaced with the real team handle; it is
+# deliberately a team alias rather than a personal GitHub login so ownership does
+# not depend on one account.
+#
+# TODO(owner): replace `@wdx9413` with the team handle that owns this repo.
+* @wdx9413
+
+# Cross-repo boundaries and the shared vocabulary are governed documents: a
+# change here affects every sibling repository.
+/docs/architecture/repo-boundaries.md @wdx9413
+/docs/standards/dependency-policy.md @wdx9413
+/docs/domain/concepts.md @wdx9413
+/CONTEXT.md @wdx9413

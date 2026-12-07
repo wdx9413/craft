@@ -63,7 +63,9 @@ function open(root: string, scope: string, create: boolean, busyMs = 50): Databa
 
 export function writeStopIntent(root: string, scope: string, event: Event, now = Date.now()): Event {
   if (!PROJECT.test(scope) || ![event.id, event.session_id, event.turn_id, event.trace_id, event.task_id].every(value => typeof value === "string" && SAFE.test(value))) return { status: "rejected" };
-  const body = JSON.stringify({ id: event.id, session_id: event.session_id, turn_id: event.turn_id, trace_id: event.trace_id, task_id: event.task_id });
+  const sessionHost = event.session_host === "claude" ? "claude" : event.session_host === "codex" ? "codex" : null;
+  const body = JSON.stringify({ id: event.id, session_id: event.session_id, turn_id: event.turn_id, trace_id: event.trace_id,
+    task_id: event.task_id, ...(sessionHost ? { session_host: sessionHost } : {}) });
   const db = open(root, scope, true)!;
   try {
     db.exec("BEGIN IMMEDIATE");
@@ -175,12 +177,13 @@ export function toolTraceRetryQueueStats(root: string, scope: string, now = Date
 }
 
 export function enqueueToolTraceRetry(root: string, scope: string, input: Event, capacity = CAPACITY, hostLeaseMs = 5_000): Event {
-  if (input.session_host !== "codex" || input.hook_event_name !== "PostToolUse" || !PROJECT.test(scope)) return { status: "rejected" };
+  const sessionHost = input.session_host === "codex" || input.session_host === "claude" ? input.session_host : null;
+  if (!sessionHost || input.hook_event_name !== "PostToolUse" || !PROJECT.test(scope)) return { status: "rejected" };
   for (const key of ["session_id", "turn_id", "tool_use_id", "tool_name"]) if (typeof input[key] !== "string" || !SAFE.test(input[key] as string)) return { status: "rejected" };
   const name = String(input.tool_name);
   if (!["Bash", "apply_patch", "Edit", "Write"].includes(name) && !/^mcp__[A-Za-z0-9_.-]{1,64}__[A-Za-z0-9_.-]{1,96}$/u.test(name)) return { status: "rejected" };
   if (!Number.isSafeInteger(capacity) || capacity < 1 || capacity > CAPACITY || !Number.isSafeInteger(hostLeaseMs) || hostLeaseMs < 0 || hostLeaseMs > 5_000) return { status: "rejected" };
-  const event = { session_host: "codex", hook_event_name: "PostToolUse", session_id: input.session_id, turn_id: input.turn_id, tool_use_id: input.tool_use_id, tool_name: name };
+  const event = { session_host: sessionHost, hook_event_name: "PostToolUse", session_id: input.session_id, turn_id: input.turn_id, tool_use_id: input.tool_use_id, tool_name: name };
   const id = createHash("sha256").update(JSON.stringify([scope, input.session_id, input.turn_id, input.tool_use_id])).digest("hex");
   const deadline = performance.now() + ENQUEUE_BUSY_TIMEOUT_MS;
   let db: DatabaseSync | null = null;

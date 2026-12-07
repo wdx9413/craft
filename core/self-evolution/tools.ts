@@ -5,6 +5,9 @@ import { validateContentBody } from "../infrastructure/content-store.ts";
 import type { CraftPaths } from "../infrastructure/paths.ts";
 import { currentActivation, projectGlobalPolicy, rollbackActivation, saveProjectGlobalPolicy } from "./activation.ts";
 import { activateGlobal } from "./activation.ts";
+import { buildDreamingReport } from "./dreaming.ts";
+import { evaluateMetaEvolutionProposal } from "./meta-evolution.ts";
+import { buildPairedAcceptanceReport } from "../self-evolution-acceptance.ts";
 import { accumulateCandidate, feedback, getRecord, listSelfEvolutionRecords, promoteProject, search } from "./governance.ts";
 import { feedbackGlobal, promoteGlobalCurrent, qualifyGlobalCandidate, resolveGlobalRollback, restoreGlobalRollback, startGlobalCanary } from "./global.ts";
 import { confirmNote, createNote, listNotes, revokeNote } from "./notes-subject.ts";
@@ -32,7 +35,7 @@ function strings(value: unknown): string[] { return array(value).map(item => tex
 function sourceRefs(value: unknown): JsonObject[] { return array(value).filter((item): item is JsonObject => Boolean(item) && typeof item === "object" && !Array.isArray(item)); }
 function json(value: unknown): JsonObject { return value as JsonObject; }
 
-function assertProjectBinding(args: JsonObject): ProjectBinding {
+export function assertProjectBinding(args: JsonObject): ProjectBinding {
   if (args.evolution_binding_verified === true) {
     const scope = object(args.scope);
     const scope_id = text(args.project_scope_id) || text(args.scope_id) || text(scope.id) || text(scope.project_id);
@@ -110,7 +113,7 @@ export function selfEvolutionRecord(paths: CraftPaths, args: JsonObject): JsonOb
   if (!text(args.scenario_key) && !trace) throw new Error("scenario_key is required without task_trace");
   const refs = sourceRefs(args.source_refs);
   if (trace) refs.push({ kind: "task_trace", id: trace.task_id, digest: contentDigest, scenario_status: matchStatus });
-  const record = accumulateCandidate(store, { asset_kind: kind, asset_ref: args.asset_ref === undefined ? (args.require_existing_asset_ref === true ? explicitAssetRef(args, contentDigest) : placeholderAssetRef(contentDigest)) : explicitAssetRef(args, contentDigest), content_digest: contentDigest, scenario_key: scenarioKey, scope_envelope: scope, source_refs: refs, evidence_refs: strings(args.evidence_refs), now: text(args.now) || undefined });
+  const record = accumulateCandidate(store, { asset_kind: kind, asset_ref: args.asset_ref === undefined ? (args.require_existing_asset_ref === true ? explicitAssetRef(args, contentDigest) : placeholderAssetRef(contentDigest)) : explicitAssetRef(args, contentDigest), content_digest: contentDigest, scenario_key: scenarioKey, scope_envelope: scope, source_refs: refs, evidence_refs: strings(args.evidence_refs), subject_refs: strings(args.subject_refs), world_entity_refs: strings(args.world_entity_refs), world_relation_refs: strings(args.world_relation_refs), now: text(args.now) || undefined });
   return { record: json(record), ...(trace ? { task_trace_digest: traceDigest(trace) } : {}), scenario_key: scenarioKey, content_stored: false };
 }
 
@@ -203,6 +206,35 @@ export function selfEvolutionStatus(paths: CraftPaths, args: JsonObject): JsonOb
   const project = listSelfEvolutionRecords(projectStore(paths, args, { key_id: "", secret: "", scope_id: "" }));
   const global = listSelfEvolutionRecords(globalStore(paths));
   return { project_total: project.length, global_total: global.length, project_reusable: project.filter(row => PROJECT_REUSABLE.has(row.status)).length, global_reusable: global.filter(row => GLOBAL_REUSABLE.has(row.status)).length, content_stored: false };
+}
+
+export function selfEvolutionDreaming(paths: CraftPaths, args: JsonObject): JsonObject {
+  const binding = assertProjectBinding(args);
+  const project = listSelfEvolutionRecords(projectStore(paths, args, binding));
+  const global = args.include_global === true ? listSelfEvolutionRecords(globalStore(paths)) : [];
+  return buildDreamingReport({
+    records: [...project, ...global],
+    scope: bindingScope(args, binding),
+    stale_after_days: args.stale_after_days === undefined ? undefined : Number(args.stale_after_days),
+  }) as unknown as JsonObject;
+}
+
+export function selfEvolutionAcceptanceReport(paths: CraftPaths, args: JsonObject): JsonObject {
+  const binding = assertProjectBinding(args);
+  const records = listSelfEvolutionRecords(projectStore(paths, args, binding));
+  const requiredHosts = strings(args.required_hosts).filter((host): host is "codex" | "claude" => host === "codex" || host === "claude");
+  return json(buildPairedAcceptanceReport({
+    manifests: array(args.manifests) as never,
+    records,
+    rejected_candidates: Number(args.rejected_candidates ?? 0),
+    revoked_assets: Number(args.revoked_assets ?? 0),
+    ...(requiredHosts.length ? { required_hosts: requiredHosts } : {}),
+  }));
+}
+
+export function selfEvolutionMetaEvolve(paths: CraftPaths, args: JsonObject): JsonObject {
+  assertProjectBinding(args);
+  return json(evaluateMetaEvolutionProposal(object(args.proposal) as never));
 }
 
 export function selfEvolutionWorldModel(paths: CraftPaths, args: JsonObject): JsonObject {
@@ -316,6 +348,9 @@ export function createSelfEvolutionToolHandlers(paths: CraftPaths): Record<strin
     self_evolution_promote_global: (args: JsonObject) => selfEvolutionPromoteGlobal(paths, args),
     self_evolution_lookup: (args: JsonObject) => selfEvolutionLookup(paths, args),
     self_evolution_status: (args: JsonObject) => selfEvolutionStatus(paths, args),
+    self_evolution_dreaming: (args: JsonObject) => selfEvolutionDreaming(paths, args),
+    self_evolution_acceptance_report: (args: JsonObject) => selfEvolutionAcceptanceReport(paths, args),
+    self_evolution_meta_evolve: (args: JsonObject) => selfEvolutionMetaEvolve(paths, args),
     self_evolution_feedback_bound: (args: JsonObject) => selfEvolutionFeedback(paths, args),
     self_evolution_world_model: (args: JsonObject) => selfEvolutionWorldModel(paths, args),
     self_evolution_scenario: (args: JsonObject) => selfEvolutionScenario(paths, args),

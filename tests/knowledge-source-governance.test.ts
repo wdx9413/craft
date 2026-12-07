@@ -7,10 +7,10 @@ import { join } from "node:path";
 import { craftPaths } from "../core/infrastructure/paths.ts";
 import { CraftStore, type JsonObject } from "../core/infrastructure/store.ts";
 import { ScopeIdentityKernel } from "../core/scope-identity.ts";
-import { KnowledgeClaimGovernance } from "../../craft-capability/capability/craft-knowledge/claim-governance.ts";
-import { KnowledgeAutoReviewKernel } from "../../craft-capability/capability/craft-knowledge/knowledge-auto-review.ts";
-import { KnowledgeSourceRegistry } from "../../craft-capability/capability/craft-knowledge/knowledge-source-registry.ts";
-import { projectRootForKnowledgeSource } from "../../craft-capability/capability/craft-knowledge/project-knowledge-content.ts";
+import { KnowledgeClaimGovernance } from "@craft/capability-knowledge/claim-governance";
+import { KnowledgeAutoReviewKernel } from "@craft/capability-knowledge/knowledge-auto-review";
+import { KnowledgeSourceRegistry } from "@craft/capability-knowledge/knowledge-source-registry";
+import { projectRootForKnowledgeSource } from "@craft/capability-knowledge/project-knowledge-content";
 import { stableDigest } from "../core/digest.ts";
 import { scopeEnvelope } from "craft-common-base/scope-policy";
 

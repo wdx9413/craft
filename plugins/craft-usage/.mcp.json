@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "craft-usage": {
+      "command": "node",
+      "args": [
+        "dist/plugin/craft-usage.cjs"
+      ],
+      "cwd": "."
+    }
+  }
+}

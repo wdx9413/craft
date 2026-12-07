@@ -51,14 +51,17 @@ craft-common-store-local → 无 Craft 包依赖
 
 工具目录已迁入 `core/mcp/tool-catalog.ts`，应用和 MCP 共同消费，不再由应用反向读取协议服务器。动作绑定属于 `core/application/actions/`，由内部 Host、Workbench 和 MCP 独立消费；构造 MCP 不再安装或扩大内部执行面。Workbench、MCP 传输、Supervisor 与 Hook 桥接实现属于接口层；验收 worker、维护与 Engineering Host Runner 属于应用层。旧路径只保留兼容导出。
 
-审计同时覆盖 `capability/`（能力包目录）。**能力包按第 1 层计**：能力拥有内核、只装配自己拥有的内核，因此可以用 infrastructure 与领域内核，但**不得**导入 `application/` 或 `interfaces/`。理由是方向：能力由核心发现，若能力能反过来导入发现它的门面，依赖就双向成立，两边都无法单独替换。此前这些文件在 `core/` 下时本来就在审计范围内，若搬迁时不扩展遍历，把内核移出 `core/` 就会让它静默脱离检查——正是该脚本被重写时要堵住的“换个位置就让规则失效”。扩展后已用探针证伪：`capability/_probe-upward.ts` 导入 `core/interfaces/mcp-server.ts` 时审计报出该边并退出 1。
+> 2026-12-06 更新：`capability/` 与 `common/` 源码已迁到独立仓库 `craft-capability` 和 `craft-common`。
+> 本仓库不再包含这些目录；`audit:layering` 只审计本仓库源码，跨仓边界由 `audit:cross-repo` 检查。
+> 跨仓依赖与发布顺序见 [六仓库边界与依赖](repo-boundaries.md)。
+
+审计覆盖本仓库的 `core/`、`adapters/`、`bin/` 和 `scripts/release/`。能力包在自己的仓库内审计分层；**能力包按第 1 层计**：能力拥有内核、只装配自己拥有的内核，因此可以用 infrastructure 与领域内核，但**不得**导入 `application/` 或 `interfaces/`。理由是方向：能力由核心发现，若能力能反过来导入发现它的门面，依赖就双向成立，两边都无法单独替换。
 
 历史上存在五处豁免；foundation 迁层消除四处，工具目录抽取消除最后一处。Store Schema 常量也已独立，存储与迁移之间不再形成运行时循环。
 
 ```text
-capability/                 能力包：拥有内核、声明归属、按协议被核心发现
-  craft-eval/               评测入口（suite / run / recurrence / abstraction / cases / model）
-  craft-knowledge/          Knowledge 能力包（有 package.json 与 tsconfig.json）
+（以下能力包位于独立仓库 craft-capability/，每个包都是独立 npm 包）
+  craft-knowledge/          @craft/capability-knowledge
     ownership.ts            归属族、product 投影与冻结的 context 投影，不导入任何东西
     capability.ts           CraftCapability：name / product / owns / register
     knowledge-workbench.ts  有界只读 Workbench 投影与 Context Bundle 预览
@@ -68,15 +71,18 @@ capability/                 能力包：拥有内核、声明归属、按协议�
     local-candidate-import.ts   把已审核的包写入用户指定路径，不执行
     project-knowledge.ts    Markdown 索引投影、检索与 scope 过期
     project-brain.ts        项目目标、决策、绑定材料与结果记录
-  craft-experience/         Experience 能力包（有 package.json 与 tsconfig.json）
+  craft-experience/         @craft/capability-experience
     ownership.ts            归属族与 product 投影，不导入任何东西
     capability.ts           CraftCapability：name / product / owns / register
     experience-ledger.ts    内容无关的经验观察与诊断模式
     workflow-evolution.ts   脱敏执行观察与有界模型提案请求
     evaluation-model-profile.ts  评测所用的无凭据模型配置
-  craft-codebase/           显式启用的只读代码库结构 Capability（可独立外发）
+  craft-codebase/           @craft/capability-codebase（显式启用的只读代码库结构）
     codebase-index.ts       checkpoint 绑定的符号、关系、诊断、查询与 content-free receipt
     capability.ts           只声明归属；不贡献新的 Context member
+  （评测执行器位于独立仓库 craft-eval/，不在本仓库的 capability/ 下）
+
+（以下为本仓库 core/ 的层目录）
 interfaces/                 外部协议入口
   mcp-server.ts             MCP 工具定义、分发与错误映射
   mcp/surface-registry.ts   Domain / Component / Syscall surface 投影
@@ -125,7 +131,7 @@ mcp/                        共享协议契约
 memory 的派生信号原本是 `core/memory-wiring.ts` 的纯函数加门面薄包装，当前 v0.12.37 一并搬进包里成为
 `memory.signals` 内核，因此那些族现在**可以**被声明。仍未被声明的是 `MemoryConsolidationKernel` 的四个族，
 以及由 `WorkbenchKernel` 服务的 `craft_memory_remember`/`_transition`——名字记在
-`capability/craft-memory/capability.ts` 里。
+`craft-capability/craft-memory/capability.ts` 里。
 
 这条推理与能力协议的完整说明见 [Capability 扩展协议](../technical/modules/capability-protocol.md)；
 五个上下文成员各由谁持有见 [上下文的五个成员](../technical/modules/context-members.md)。

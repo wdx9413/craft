@@ -1,0 +1,14 @@
+{
+  "name": "craft-usage",
+  "version": "0.1.2",
+  "interface": {
+    "composerIcon": "./assets/craft-icon.svg",
+    "logo": "./assets/craft-icon.svg"
+  },
+  "description": "Read-only token usage for Claude Code and Codex: per-model overview, craft-context plugin cost, and instruction-file injections",
+  "author": {
+    "name": "wdx9413"
+  },
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json"
+}

@@ -26,8 +26,8 @@ importers:
         specifier: 0.21.2
         version: 0.21.2
       '@craft/capability-datasec':
-        specifier: 0.2.1
-        version: 0.2.1
+        specifier: 0.2.2
+        version: 0.2.2
       '@craft/capability-experience':
         specifier: 0.21.2
         version: 0.21.2
@@ -164,45 +164,33 @@ packages:
     engines: {node: '>=18'}
 
   '@craft/capability-codebase@0.20.9':
-    resolution: {integrity: sha512-RL2pg9Kg8uSNJsYv4MK8QOvNY083OBDdGCyIU3vVSo5WpCDZot/9fXjfXA9job+e89SPanBcACLh4u72un7qIQ==}
+    resolution: {integrity: sha512-EjQWY5YPsnbRJwOHcmgHtTX+4MWaGetQ866ic3AyCIqX2pvlau47SQUjM6dvpd0TcBn7tV3Vfc2gMR2KjENgVg==}
     engines: {node: '>=23'}
     peerDependencies:
       typescript: 6.0.3
 
   '@craft/capability-context@0.21.2':
-    resolution: {integrity: sha512-BQ2XAJs0U//bsE4czFvqfcMDoSTZbeFk4RldBIJSENfei8Wa2g/XdkqQz93lCF2hipvaewWC0zX0XSlzb/eNhw==}
+    resolution: {integrity: sha512-1wHHpNZ4IDHsN7kOPk1HJMkNVD5/3/aryDbswLf+otJAmoXxgLojRPjGdBJMgGxdNlX/YVQiR7kayPHyjUKCtQ==}
     engines: {node: '>=23'}
 
-  '@craft/capability-datasec@0.2.1':
-    resolution: {integrity: sha512-GdD1pIRdl//noWaEUjwQS2bJPvsLiXcqIi2Zp17jz1JVLrDb8GjIaufLIH8PEKEM4czZ9wtlzAINDmOIQVwIAg==}
-    engines: {node: '>=23'}
-
-  '@craft/capability-experience@0.21.1':
-    resolution: {integrity: sha512-4I+m0kvIU6youa5S3T4BT3KeG+3hb7mUrYFyG0Paa77H4nJrfbTyRXWyBraaEjfQElkAhGvAAG2B4UEZDkEV9w==}
+  '@craft/capability-datasec@0.2.2':
+    resolution: {integrity: sha512-m9K1DDq2OiOT/9g3GG02zIA8b8v15NvaLifqNxJ9lXF4jgGWgUhUCgRPSMDvE5q2CsmsaUYHKtZpRr2C0b9qLg==}
     engines: {node: '>=23'}
 
   '@craft/capability-experience@0.21.2':
-    resolution: {integrity: sha512-/vFT8eHvdFyT4dy07Oy9ndYSy6xY3rYRGGHInk2KtaUawKU3YcmEEzc6iB5zgu8h3YCv0tFotgYDcO7gse/gUw==}
-    engines: {node: '>=23'}
-
-  '@craft/capability-knowledge@0.20.10':
-    resolution: {integrity: sha512-aoLKw67PwSCaoYExZVtw7lequ0tqEqdulOuaoQl7Snd5a/FpfsBVYdR3to5il+zzLBZl1hMVloyaN+aFI7pCig==}
+    resolution: {integrity: sha512-ybtFBTAKFl4L2KGVLwQTlTr7lPED+PMcMc0Vd9gzy+IbXe+ElgyrHz2lE7/rb9U2t0R5OM32FKchqYsxnZyD+w==}
     engines: {node: '>=23'}
 
   '@craft/capability-knowledge@0.20.11':
-    resolution: {integrity: sha512-Pxxq3B4Xyvgcvx/+W2SAoB0H1lYrYTE4jjzthBphtENQWA9DcF3IhGDLr9lP3V2HliMPI6KsZtnK+sEBlIhg5g==}
-    engines: {node: '>=23'}
-
-  '@craft/capability-memory@0.20.11':
-    resolution: {integrity: sha512-1r7GTCe3boeoZEJtrbAuehTbyqh2u5VxzpFTcsI9nlPr6EdVQdsI99vF0YAqZWVYADho+oJzYOd35Vp+eIMlUw==}
+    resolution: {integrity: sha512-APM2YDgk9D/Tx9jZ9cJPa7HXUYtCS6WWkp7DuMGH86+U+ub9QAIqOcvPEH0+gKhWSqUwzJtUG79Vf0GEXDHeOg==}
     engines: {node: '>=23'}
 
   '@craft/capability-memory@0.20.12':
-    resolution: {integrity: sha512-kUtUp6cF+A6chsvlHVfLnn0X6sqneRUzZGNSRradxOekoAINy4yCSK0ILyVN/mEUqSetHf30ptoaMlAYcR7e0g==}
+    resolution: {integrity: sha512-xGLqrIXIyLU232PDluiaWSd60j7Xki4xc5/qMO64/nMOYZEGLbHast6kwHk/VQrYsdPYaegkBH86A84j+Mz5bA==}
     engines: {node: '>=23'}
 
   '@craft/craft-notes@0.20.10':
-    resolution: {integrity: sha512-l9PQQxMuSPWg6/0K0wpBBj4dkVvFDw+P0mUyPcpsxMQXwfHjWNVP/SKF3420YnN1tryVlNIzioz0U4KRWD1qpg==}
+    resolution: {integrity: sha512-MXEQNavTCOpxpdnPpwV3zGJ567W1HyNc/UjPp0itnCLIVO8ryrZwVpx4Ju9oqTg7rsJknEv34VUG1vz/NmiO6Q==}
     engines: {node: '>=23'}
 
   '@esbuild/aix-ppc64@0.28.2':
@@ -405,7 +393,6 @@ packages:
     engines: {node: '>=18'}
     peerDependencies:
       '@cfworker/json-schema': ^4.1.1
-      zod: ^3.25 || ^4.0
     peerDependenciesMeta:
       '@cfworker/json-schema':
         optional: true
@@ -534,28 +521,24 @@ packages:
     resolution: {integrity: sha512-tJtZBBHA6vjIAaF6EnIaq6laBBP9aq/Y3ouVJjEfoHbRBcHBAHYcMh/w8LDrk2PvIMMq8gmopa5D4V8RmbrxGw==}
     engines: {node: '>= 0.10'}
 
-  craft-common-base@0.20.5:
-    resolution: {integrity: sha512-r1KgcAWMY3d8XO8m+NVpd+mWH6MMjmC9iw4iy5V0oJwk4pyiWQSZyyJcJqs+wbWMGhuOefCMz2BZHoXUlJvGnw==}
-    engines: {node: '>=23'}
-
   craft-common-base@0.20.6:
-    resolution: {integrity: sha512-RHg8Z5YIHS9n4FrUDh+RpB2NICL5z7JKnBYwWEEuGzY6Y6cw8tYGgHpIGvHIIJEXavf4IZYDk6c/ok4+kbYLPA==}
+    resolution: {integrity: sha512-/q7PHR1vMFuErN7couVGz8fjUSkWnaOPdT95K/R5spC6jGnVGEjiPVFoCDiqLFhAL4LYUy5GjTWiQfr826W5wQ==}
     engines: {node: '>=23'}
 
   craft-common-log@0.20.14:
-    resolution: {integrity: sha512-7pALM1us9NdY2Zjk/qsSx1D3AFCSpW2nUwkIrt3qz390BKNmUCazud1WczlUatEv0nJkzLS/LaP9tZGF61I4Ww==}
+    resolution: {integrity: sha512-uDmtFZryHaQjCgwQ4ffNZYyfZZFltYCtG2q392ICiiexVFVD+i2Ywfe2lRUPAut9SZOuc91zvp2/sl6cpgaZ7w==}
     engines: {node: '>=23'}
 
   craft-common-ontology@0.20.7:
-    resolution: {integrity: sha512-hP/ZKl/59LdHdsY87doLL8s7LUSlvDjw/1Goz0cmILha07VoaCoDzbh4Fv8OJeb+IcIouGNEMd99stVJrzMmkg==}
+    resolution: {integrity: sha512-kjUS+KCk3uF1JrmzrCfJPoqIYN6tH7KNzxnF/QGJcp3vHgzwY2qunpyKYW19G7auskcpsOHr3rcbIX1WQnc8Nw==}
     engines: {node: '>=23'}
 
   craft-common-store-local@0.21.3:
-    resolution: {integrity: sha512-crv5hg5S+H8XHpMCr/V2riF+Y7J6GUUq61jtUufrkNxLDuUsJvn7O5hy8X3Gc9bS2+c6MIeKPzfMXsiW4M5Q1w==}
+    resolution: {integrity: sha512-EfK7gcx7iBtrDW1zz5Bgjd2OZEI6GGGtbxI43vtr/65rYtEqS6b8Y4jKsLyxpTHAwyBH857uB37UBelBKC+75g==}
     engines: {node: '>=23'}
 
   craft-eval@0.8.0:
-    resolution: {integrity: sha512-wH/Ux9ZjR4mOsVOnF/wnQznhzP41Ul1o5uExxY19iybuFcfTtsMox9Clir2oUPUf8De7O705YiRsHBfXb8JUhA==}
+    resolution: {integrity: sha512-+SYXvTKg7fKtXHo+ntW672j+aoqII78a+ImG7/PiuljYFY7mqxLu6p5XhPQqtE53mRy5ka1l1WOZqZVgby7Xfg==}
     engines: {node: '>=24'}
     hasBin: true
 
@@ -1189,15 +1172,7 @@ snapshots:
       craft-common-ontology: 0.20.7
       craft-common-store-local: 0.21.3
 
-  '@craft/capability-datasec@0.2.1': {}
-
-  '@craft/capability-experience@0.21.1':
-    dependencies:
-      '@craft/capability-knowledge': 0.20.10
-      craft-common-base: 0.20.6
-      craft-common-log: 0.20.14
-      craft-common-ontology: 0.20.7
-      craft-common-store-local: 0.21.3
+  '@craft/capability-datasec@0.2.2': {}
 
   '@craft/capability-experience@0.21.2':
     dependencies:
@@ -1207,24 +1182,9 @@ snapshots:
       craft-common-ontology: 0.20.7
       craft-common-store-local: 0.21.3
 
-  '@craft/capability-knowledge@0.20.10':
-    dependencies:
-      '@craft/capability-memory': 0.20.11
-      craft-common-base: 0.20.6
-      craft-common-log: 0.20.14
-      craft-common-ontology: 0.20.7
-      craft-common-store-local: 0.21.3
-
   '@craft/capability-knowledge@0.20.11':
     dependencies:
       '@craft/capability-memory': 0.20.12
-      craft-common-base: 0.20.6
-      craft-common-log: 0.20.14
-      craft-common-ontology: 0.20.7
-      craft-common-store-local: 0.21.3
-
-  '@craft/capability-memory@0.20.11':
-    dependencies:
       craft-common-base: 0.20.6
       craft-common-log: 0.20.14
       craft-common-ontology: 0.20.7
@@ -1379,10 +1339,10 @@ snapshots:
       json-schema-typed: 8.0.2
       pkce-challenge: 5.0.0
       raw-body: 3.0.0
-      zod: 4.6.7
       zod-to-json-schema: 3.25.2(zod@4.6.7)
     transitivePeerDependencies:
       - supports-color
+      - zod
 
   '@opentelemetry/api@1.10.0': {}
 
@@ -1506,17 +1466,13 @@ snapshots:
       object-assign: 4.1.1
       vary: 1.1.2
 
-  craft-common-base@0.20.5:
-    dependencies:
-      craft-common-store-local: 0.21.3
-
   craft-common-base@0.20.6:
     dependencies:
       craft-common-store-local: 0.21.3
 
   craft-common-log@0.20.14:
     dependencies:
-      craft-common-base: 0.20.5
+      craft-common-base: 0.20.6
       craft-common-store-local: 0.21.3
 
   craft-common-ontology@0.20.7: {}
@@ -1525,10 +1481,10 @@ snapshots:
 
   craft-eval@0.8.0:
     dependencies:
-      '@craft/capability-datasec': 0.2.1
-      '@craft/capability-experience': 0.21.1
-      '@craft/capability-knowledge': 0.20.10
-      '@craft/capability-memory': 0.20.11
+      '@craft/capability-datasec': 0.2.2
+      '@craft/capability-experience': 0.21.2
+      '@craft/capability-knowledge': 0.20.11
+      '@craft/capability-memory': 0.20.12
       craft-common-base: 0.20.6
       craft-common-log: 0.20.14
       craft-common-ontology: 0.20.7

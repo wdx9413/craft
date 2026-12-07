@@ -1,5 +1,10 @@
 # Craft Learning
 
+Status: supplementary
+Last verified: 2026-12-06
+
+**本文是英文补充与历史术语表，不是权威词表。** 权威定义在 `CONTEXT.md`；两者对同一个词给出不同措辞时，以 `CONTEXT.md` 为准。本文保留英文表述与既有锚点（`GLOSSARY.md#L7-L17` 等被 ADR/spec 引用），不要删除条目。
+
 Craft Learning turns scoped observations and work outcomes into revisable candidates; independent support and evaluation govern their promotion. Knowledge, Memory and Experience keep separate ownership and storage while sharing stable project identity and Context receipts.
 
 **Knowledge**:

@@ -4,7 +4,8 @@ import { projectIdentityFromRoot } from "../../scope-identity.ts";
 import { realpathSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { stableDigest } from "../../digest.ts";
-import { DEFAULT_RULES, Sanitizer } from "@craft/capability-datasec/rules";
+import { Sanitizer } from "@craft/capability-datasec/rules";
+import { resolveDatasecPolicy } from "../../datasec-policy.ts";
 
 declare module "../craft-service.ts" {
   interface CraftService { experienceTraceDistill(args: JsonObject): JsonObject; }
@@ -12,37 +13,44 @@ declare module "../craft-service.ts" {
 
 const MAX_SOURCES = 8;
 const SAFE_TRACE_EVENT_KINDS = new Set(["host.tool.completed", "task.terminal_verification", "task.terminal_verification.unavailable"]);
-const SAFE_TOOL_OPERATIONS = new Set(["codex_tool_bash", "codex_tool_apply_patch", "codex_tool_edit", "codex_tool_write"]);
+const SAFE_TOOL_CATEGORIES = new Set(["script", "file_edit"]);
 const SAFE_MCP_TOOL_NAME = /^mcp__[A-Za-z0-9_.-]{1,64}__[A-Za-z0-9_.-]{1,96}$/u;
-const DISTILLATION_SANITIZER = new Sanitizer(DEFAULT_RULES.map(rule => ({ ...rule, enabled: true })), () => "[REDACTED]");
+const DISTILLATION_SANITIZER = new Sanitizer(resolveDatasecPolicy({ allRules: true }).rules, () => "[REDACTED]");
 
 function id(value: unknown, name: string): string {
   if (typeof value !== "string" || !/^[A-Za-z0-9._:-]{1,192}$/u.test(value)) throw new Error(`${name} is invalid`);
   return value;
 }
 
-function recordTraceEvents(store: CraftService["store"], trace: JsonObject): JsonObject[] {
+/** The operation id is host-prefixed (`codex_tool_*` / `claude_tool_*`); the
+ * category is the stable contract, so the whitelist is category-based. */
+function hostToolOperations(host: string): ReadonlySet<string> {
+  return new Set(["bash", "apply_patch", "edit", "write"].map(tool => `${host}_tool_${tool}`));
+}
+
+function recordTraceEvents(store: CraftService["store"], trace: JsonObject, host: string): JsonObject[] {
   const rows = store.list("trace_event", 10_001, event => event.trace_id === trace.id)
     .sort((left, right) => Number(left.sequence) - Number(right.sequence));
   if (rows.length > 10_000) throw new Error("Trace source exceeds the supported event limit");
+  const operations = hostToolOperations(host);
   return rows.filter(event => {
     if (!SAFE_TRACE_EVENT_KINDS.has(String(event.event_kind))) return false;
     if (event.event_kind === "host.tool.completed") {
       const action = event.action_contract as JsonObject | null;
-      if (event.actor !== "host" || event.source !== "codex" || event.trust !== "observed"
+      if (event.actor !== "host" || event.source !== host || event.trust !== "observed"
         || action?.kind !== "host_tool_operation" || !["succeeded", "failed", "unknown"].includes(String(event.status))) return false;
       if (action.tool_category === "api_mcp") {
-        return event.operation_id === "codex_tool_mcp" && typeof action.tool_name === "string"
+        return event.operation_id === `${host}_tool_mcp` && typeof action.tool_name === "string"
           && SAFE_MCP_TOOL_NAME.test(action.tool_name);
       }
-      return ["script", "file_edit"].includes(String(action.tool_category)) && SAFE_TOOL_OPERATIONS.has(String(event.operation_id));
+      return SAFE_TOOL_CATEGORIES.has(String(action.tool_category)) && operations.has(String(event.operation_id));
     }
     if (event.event_kind === "task.terminal_verification") {
-      return event.operation_id === "codex_task_terminal_verification" && event.source === "experience" && event.trust === "verified"
+      return event.operation_id === `${host}_task_terminal_verification` && event.source === "experience" && event.trust === "verified"
         && ["passed", "failed"].includes(String(event.status));
     }
-    return event.event_kind === "task.terminal_verification.unavailable" && event.operation_id === "codex_task_terminal_verification"
-      && event.source === "codex" && event.trust === "observed" && event.status === "unknown";
+    return event.event_kind === "task.terminal_verification.unavailable" && event.operation_id === `${host}_task_terminal_verification`
+      && event.source === host && event.trust === "observed" && event.status === "unknown";
   }).map(event => ({
     kind: "trace_event", id: String(event.id), version: Number(event.version), digest: String(event.event_digest),
     sequence: Number(event.sequence), event_kind: String(event.event_kind), operation_id: String(event.operation_id), status: String(event.status),
@@ -55,7 +63,7 @@ function recordTraceEvents(store: CraftService["store"], trace: JsonObject): Jso
   }));
 }
 
-function terminalObservation(experience: CraftService, events: JsonObject[], trace: JsonObject): {
+function terminalObservation(experience: CraftService, events: JsonObject[], trace: JsonObject, host: string): {
   outcome: "verified_passed" | "verified_failed" | "unverified" | "not_observed";
   observations: JsonObject[]; evidence: JsonObject[];
 } {
@@ -71,7 +79,7 @@ function terminalObservation(experience: CraftService, events: JsonObject[], tra
   const source = observation.source as JsonObject | undefined;
   const pin = terminal.action_contract as JsonObject | undefined;
   if (pin?.observation_version !== observation.version || pin?.observation_digest !== stableDigest(observation)) throw new Error("Verified Trace Observation version changed");
-  if (observation.lifecycle !== "accepted" || observation.outcome !== terminal.status || source?.kind !== "host:codex"
+  if (observation.lifecycle !== "accepted" || observation.outcome !== terminal.status || source?.kind !== `host:${host}`
     || source.id !== trace.task_id || source.session_id !== trace.session_id || source.scope !== `project:${String((trace.project_scope as JsonObject).id).replace(/^project:/u, "")}`) {
     throw new Error("Verified Trace terminal does not match its Experience Observation");
   }
@@ -97,9 +105,9 @@ function sourceForTrace(experience: CraftService, traceStore: CraftService["stor
   const traceScope = traceProjectScope(trace);
   if (trace.host !== host || !traceScope || traceScope.id !== scope.id || typeof trace.task_id !== "string" || !trace.task_id
     || typeof trace.session_id !== "string" || !trace.session_id || typeof trace.turn_id !== "string" || !trace.turn_id) return null;
-  const events = recordTraceEvents(traceStore, trace);
+  const events = recordTraceEvents(traceStore, trace, host);
   if (!events.length) return null;
-  const terminal = terminalObservation(experience, events, trace);
+  const terminal = terminalObservation(experience, events, trace, host);
   const eventRefs = events.map(({ output_refs: _outputRefs, action_contract: _actionContract, ...event }) => event);
   return {
     host, project_scope_id: String(scope.id), task_id: String(trace.task_id), session_id: String(trace.session_id), turn_id: String(trace.turn_id),
@@ -110,13 +118,14 @@ function sourceForTrace(experience: CraftService, traceStore: CraftService["stor
 }
 
 function validateBackgroundRecovery(experience: CraftService, traceStore: CraftService["store"], scopeId: string, ticket: JsonObject): JsonObject {
-  if (ticket.host !== "codex" || ticket.project_scope_id !== scopeId) throw new Error("Recovery ticket scope mismatch");
+  const host = ticket.host === "codex" || ticket.host === "claude" ? ticket.host : null;
+  if (!host || ticket.project_scope_id !== scopeId) throw new Error("Recovery ticket scope mismatch");
   if (typeof ticket.recovery_verifier_digest !== "string" || !/^sha256:[a-f0-9]{64}$/u.test(ticket.recovery_verifier_digest))
     throw new Error("Recovery verifier digest is invalid");
   const traceRef = ticket.trace_ref as JsonObject | undefined;
   const trace = traceRef && traceStore.find("trace", String(traceRef.id));
   if (!trace || trace.version !== traceRef?.version || trace.identity_digest !== traceRef?.digest || stableDigest(trace) !== ticket.trace_record_digest) throw new Error("Recovery Trace source changed");
-  const source = sourceForTrace(experience, traceStore, trace, { kind: "project", id: scopeId }, "codex");
+  const source = sourceForTrace(experience, traceStore, trace, { kind: "project", id: scopeId }, host);
   if (!source) throw new Error("Recovery Trace source unavailable");
   const events = source.event_refs as JsonObject[];
   const terminal = events.find(event => event.event_kind === "task.terminal_verification" && event.status === "passed");
@@ -221,7 +230,7 @@ function selectedTraces(experience: CraftService, traceStore: CraftService["stor
     const source = sourceForTrace(experience, traceStore, trace, scope, host);
     const sourceEvents = Array.isArray(source?.event_refs) ? source.event_refs as JsonObject[] : [];
     const terminal = sourceEvents.find(event => event.event_kind === "task.terminal_verification"
-      && event.operation_id === "codex_task_terminal_verification" && event.status === "passed");
+      && event.operation_id === `${host}_task_terminal_verification` && event.status === "passed");
     const verifierDigest = ticket.recovery_verifier_digest;
     const hasVerifiedRecovery = typeof verifierDigest === "string" && sourceEvents.some(event => event.event_kind === "host.tool.completed"
       && event.status === "failed" && event.verification_digest === verifierDigest)
@@ -273,7 +282,7 @@ function installDistillationMethod(serviceClass: typeof CraftService): void {
   serviceClass.prototype.experienceTraceDistill = function (args) {
     const host = args.host;
     const sessionId = id(args.session_id, "session_id"), turnId = id(args.turn_id, "turn_id");
-    if (host !== "codex") throw new Error("Trace distillation currently supports Codex Hook traces only");
+    if (host !== "codex" && host !== "claude") throw new Error("Trace distillation requires a supported Host (codex or claude)");
     const scope = args.scope as JsonObject | undefined;
     const projectRoot = typeof args.project_root === "string" ? realpathSync(args.project_root) : "";
     if (!scope || scope.kind !== "project" || typeof scope.id !== "string" || !projectRoot) throw new Error("Trace distillation requires an active Host project binding");

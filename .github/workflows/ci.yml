@@ -1,0 +1,66 @@
+# Continuous integration for the `craft` kernel.
+#
+# Status: template, not yet enabled on push.
+#
+# Why manual: every repo's `.npmrc` points at the local Verdaccio registry
+# (127.0.0.1:4873), and the Craft packages are not published to any registry a
+# GitHub runner can reach. A `pnpm install --frozen-lockfile` on a hosted runner
+# therefore fails before any check runs. Until the packages are published to a
+# CI-reachable registry (or a mirror is configured), this workflow stays
+# `workflow_dispatch` so a red run is never mistaken for a real regression.
+#
+# When a reachable registry exists:
+#   1. set `NPM_REGISTRY` (repo variable) and `NPM_TOKEN` (secret)
+#   2. change `on:` to `[push, pull_request]`
+#   3. drop the "registry preflight" step
+name: ci
+
+on:
+  workflow_dispatch:
+    inputs:
+      registry:
+        description: Registry URL that serves the Craft packages
+        required: false
+        default: ""
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Registry preflight
+        run: |
+          REGISTRY="${{ inputs.registry || vars.NPM_REGISTRY }}"
+          if [ -z "$REGISTRY" ]; then
+            echo "::error::No CI-reachable registry configured. See the header of .github/workflows/ci.yml."
+            exit 1
+          fi
+          npm config set registry "$REGISTRY"
+          if [ -n "${{ secrets.NPM_TOKEN }}" ]; then
+            npm config set "//${REGISTRY#*://}/:_authToken" "${{ secrets.NPM_TOKEN }}"
+          fi
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm run typecheck
+
+      # Audits are pure source/document checks and do not need a published
+      # dependency graph beyond what install already provided.
+      - run: pnpm run audit:layering
+      - run: pnpm run audit:cross-repo
+      - run: pnpm run audit:surfaces
+      - run: pnpm run audit:docs
+      - run: pnpm run audit:ontology-docs
+      - run: pnpm run audit:consistency
+
+      # Split from the aggregate `pnpm test` (which also builds plugins and runs
+      # smoke tests) so a unit failure is attributable.
+      - run: node --experimental-strip-types scripts/ci/test.ts

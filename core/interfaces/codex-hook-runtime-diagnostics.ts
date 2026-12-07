@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, openSync, writeSync, closeSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-export type HookRuntimeEvent = "SessionStart" | "UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "Stop" | "SessionEnd" | "PreCompact";
+export type HookRuntimeEvent = "SessionStart" | "UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "Stop" | "SessionEnd" | "PreCompact";
 export type HookRuntimeMember = "context" | "knowledge" | "memory" | "experience" | "datasec";
 export type HookRuntimeHost = "codex" | "claude";
 
@@ -69,6 +69,9 @@ function appendLine(path: string, value: Record<string, unknown>): void {
 /**
  * Write a content-free start marker before opening Craft Store. If the Host kills
  * this process on timeout, the unmatched start marker identifies the event.
+ *
+ * `turn_id`/`prompt_id` are recorded as a bounded hash so the pilot can attribute
+ * one Hook lifecycle to one prompt turn without persisting Host identifiers.
  */
 export function beginHookRuntimeDiagnostic(args: {
   readonly data_root: string;
@@ -77,6 +80,7 @@ export function beginHookRuntimeDiagnostic(args: {
   readonly host?: HookRuntimeHost;
   readonly event: HookRuntimeEvent;
   readonly session_id?: string;
+  readonly turn_id?: string;
   readonly now?: () => number;
   readonly wall_clock?: () => string;
 }): HookRuntimeRecorder {
@@ -99,8 +103,9 @@ export function beginHookRuntimeDiagnostic(args: {
   const wallClock = args.wall_clock ?? (() => new Date().toISOString());
   const started = now();
   const sessionHash = args.session_id ? createHash("sha256").update(args.session_id).digest("hex") : undefined;
+  const turnHash = args.turn_id ? createHash("sha256").update(args.turn_id).digest("hex") : undefined;
   const base = { request_id: args.request_id, member: args.member, event: args.event, ...(args.host ? { host: args.host } : {}), started_at: wallClock(),
-    ...(sessionHash ? { session_hash: sessionHash } : {}) };
+    ...(sessionHash ? { session_hash: sessionHash } : {}), ...(turnHash ? { turn_hash: turnHash } : {}) };
   appendLine(path, { ...base, phase: "started" });
   let finished = false;
   return { finish(timing = {}) {

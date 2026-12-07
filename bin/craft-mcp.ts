@@ -1,5 +1,19 @@
 #!/usr/bin/env node
 
+/** The bundles target Node >= 23 (`engines.node`). An older interpreter fails
+ * mid-handshake with no useful signal; refuse here with one actionable line.
+ * `CRAFT_NODE_BIN` names an override for hosts whose PATH picks the wrong Node. */
+function assertSupportedNode(): void {
+  const major = Number.parseInt(String(process.versions.node).split(".")[0]!, 10);
+  if (major >= 23) return;
+  const override = process.env.CRAFT_NODE_BIN;
+  process.stderr.write(
+    `Craft MCP requires Node >= 23, found ${process.versions.node} at ${process.execPath}.\n` +
+    (override ? "" : "Set CRAFT_NODE_BIN to a Node >= 23 executable, or put one first on PATH.\n"));
+  process.exit(1);
+}
+assertSupportedNode();
+
 /** Load the MCP only after dependencies are available; startup never bypasses DataSec. */
 async function main(): Promise<void> {
   if (process.argv[2] === "--project-insight-owner" && process.argv.length === 3) {

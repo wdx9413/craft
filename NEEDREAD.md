@@ -256,7 +256,7 @@ Context、Knowledge、Memory、Experience、Codebase 是上下文与学习链中
 
 **不再保留独立 Craft Quality 子产品。**通用评测统一归 craft-eval；旧 `craft-quality`／`craft-skill-quality` 名称仅按第 9.1 节兼容迁移，不再发展第二套评测引擎或产品页面。完整 `craft` 是组合入口。`craft-notes-location` 作为目录能力登记，不因当前经 Context 提供入口而消失，也不因此要求单独分发插件。Skill 的来源管理、候选制作、评测与发布分属能力发现、扩展生命周期和评测治理，不能混成 Experience 自动发布 Skill；本轮仍不自动改写或发布用户 Skill。
 
-核对依据为[能力注册表](core/capability-catalog.ts)、[Capability 插件声明](plugins/craft-capability/.codex-plugin/plugin.json)、[Datasec 模块](capability/craft-datasec/README.md)与[目录语义实现](core/craft-notes-location.ts)。它们证明已有模块或入口，不证明全部目标已实现；旧组件架构中 Context 仅含 Knowledge／Memory、长期 Memory 一律人工批准等表述，不作为本总纲的目标合同，按本章及第 9 章核对现状与迁移。
+核对依据为[能力注册表](core/capability-catalog.ts)、[Capability 包与插件包设计](docs/architecture/capability-pack-design.md)、[六仓库边界](docs/architecture/repo-boundaries.md)与[目录语义实现](core/craft-notes-location.ts)。它们证明已有模块或入口，不证明全部目标已实现；旧组件架构中 Context 仅含 Knowledge／Memory、长期 Memory 一律人工批准等表述，不作为本总纲的目标合同，按本章及第 9 章核对现状与迁移。
 
 ### 7.2 上下文与学习能力的演进
 

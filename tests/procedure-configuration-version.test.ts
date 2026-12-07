@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ProcedureConfiguration } from "../../craft-capability/capability/craft-experience/procedure-configuration.ts";
+import { ProcedureConfiguration } from "@craft/capability-experience/procedure-configuration";
 import { fixture, scope, spec } from "./helpers/procedure-invocation-fixture.ts";
 import type { JsonObject } from "../core/infrastructure/store.ts";
 

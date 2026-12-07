@@ -12,7 +12,7 @@ import { CraftService } from "../core/service.ts";
 import { craftPaths } from "../core/infrastructure/paths.ts";
 import { CraftStore, type JsonObject } from "../core/infrastructure/store.ts";
 import { stableDigest } from "../core/digest.ts";
-import { ExperienceLearningEvaluation } from "../../craft-capability/capability/craft-experience/learning-evaluation.ts";
+import { ExperienceLearningEvaluation } from "@craft/capability-experience/learning-evaluation";
 import { projectExperienceDirectory } from "../core/project-experience-directory.ts";
 
 function set(cases: JsonObject[], independent = false): JsonObject {

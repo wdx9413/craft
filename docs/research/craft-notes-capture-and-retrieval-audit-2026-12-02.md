@@ -40,8 +40,8 @@ Craft Notes 的设备、目录和文件笔记能力已存在，支持任务使�
 ## 依据
 
 - Craft Notes 设计稿：[2026-11-17-craft-notes-design.md](../superpowers/specs/2026-11-17-craft-notes-design.md)
-- Notes 生命周期实现：[craft-note-lifecycle.ts](../../../craft-capability/capability/craft-notes/craft-note-lifecycle.ts)
-- Notes 目录兼容实现：[craft-notes-location.ts](../../../craft-capability/capability/craft-notes/craft-notes-location.ts)
+- Notes 生命周期实现：[craft-note-lifecycle.ts](../../../craft-capability/craft-notes/craft-note-lifecycle.ts)
+- Notes 目录兼容实现：[craft-notes-location.ts](../../../craft-capability/craft-notes/craft-notes-location.ts)
 - Repository Context 选择入口：[repository-context.ts](../../core/application/use-cases/repository-context.ts)
 
 本文记录 2026-12-02 的本地源码与存储核对。只读验收设计是后续建议，不代表真实 Host 链路已跑通。

@@ -1,6 +1,6 @@
 # Craft Context 世界模型、核心本体与开放场景
 
-状态：Proposed，供评审；本文不宣称已有实现。
+状态：核心类型、关系与召回门禁已部分实现（World entity/relation active 状态会过滤 routeable recall）；完整 Page/Surface/Instance 覆盖仍为设计。当前状态以 [Craft Context 自进化当前状态与文档对账](craft-context-self-evolution-status.zh-CN.md) 为准。
 
 ## 1. 结论
 

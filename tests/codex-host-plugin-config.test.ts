@@ -19,8 +19,11 @@ test("Codex Context Stop allows bounded completion of all three members", async 
   const manifest = JSON.parse(await readFile(join(root, "plugins/craft-context/hooks/codex-hooks.json"), "utf8")) as {
     hooks: Record<string, Array<{ matcher?: string; hooks: Array<{ timeout: number }> }>>;
   };
+  // Stop must outlast the measured 7s finalization; PostToolUse must fit the
+  // measured 4.7s cold service open. A 3s ceiling killed legitimate signals
+  // before any watchdog could finalize them.
   assert.equal(manifest.hooks.Stop?.[0]?.hooks[0]?.timeout, 10);
-  assert.equal(manifest.hooks.PostToolUse?.[0]?.hooks[0]?.timeout, 3);
+  assert.equal(manifest.hooks.PostToolUse?.[0]?.hooks[0]?.timeout, 10);
   assert.match(manifest.hooks.PostToolUse?.[0]?.matcher ?? "", /\^mcp__\.\*\$/u);
   assert.equal(manifest.hooks.UserPromptSubmit?.[0]?.hooks[0]?.timeout, 20);
   const experience = JSON.parse(await readFile(join(root, "plugins/craft-experience/hooks/codex-hooks.json"), "utf8")) as {

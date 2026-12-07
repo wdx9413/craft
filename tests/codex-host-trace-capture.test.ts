@@ -14,7 +14,7 @@ import { CraftStore } from "../core/infrastructure/store.ts";
 import { craftPaths } from "../core/infrastructure/paths.ts";
 import { CodexHookBridge } from "../core/codex-hook-bridge.ts";
 import { codexProjectScope } from "../core/codex-hook-bridge.ts";
-import { withCodexCommandResult } from "../core/interfaces/codex-hook-command-result.ts";
+import { withClaudeCommandResult, withCodexCommandResult } from "../core/interfaces/codex-hook-command-result.ts";
 import { CodexHostTraceCapture, codexHostTraceCapabilities } from "../core/interfaces/index.ts";
 import { openCapabilityService } from "../core/interfaces/mcp/runtime.ts";
 import { stableDigest } from "../core/digest.ts";
@@ -283,6 +283,77 @@ async function verifiedCodexCommand(f: Awaited<ReturnType<typeof fixture>>, iden
     tool_input: { command }, tool_response: "sensitive tool output", transcript_path: transcriptPath }, f.root);
 }
 
+async function verifiedClaudeCommand(f: Awaited<ReturnType<typeof fixture>>, identity: Record<string, string>, toolUseId: string, failed = false) {
+  const projects = join(f.root, "projects", "project");
+  await mkdir(projects, { recursive: true });
+  const transcriptPath = join(projects, `${identity.session_id}.jsonl`);
+  await writeFile(transcriptPath, `${JSON.stringify({ type: "user" })}\n`);
+  return withClaudeCommandResult({ ...identity, session_host: "claude", hook_event_name: failed ? "PostToolUseFailure" : "PostToolUse",
+    tool_name: "Bash", tool_use_id: toolUseId, tool_input: { command: "pnpm test" }, prompt_id: identity.turn_id,
+    ...(failed ? { error: "command failed", is_interrupt: false } : { tool_response: { interrupted: false, stdout: "ok", stderr: "" } }),
+    transcript_path: transcriptPath }, f.root);
+}
+
+test("Claude Host tool completions persist with a claude prefix and never trust caller-supplied status", async () => {
+  const f = await fixture();
+  try {
+    const bridge = new CodexHookBridge(f.service);
+    const identity = { cwd: f.projectRoot, session_host: "claude", session_id: "claude-session", turn_id: "claude-turn" };
+    const edit = await bridge.handle("context", { ...identity, hook_event_name: "PostToolUse", tool_name: "Edit",
+      tool_use_id: "claude-edit", tool_input: { file_path: "src/feature.ts" }, tool_response: "Updated." });
+    const capture = edit.trace_capture as Record<string, unknown>;
+    assert.equal(capture.status, "captured");
+    const trace = f.service.traceGet({ trace_id: String(capture.trace_id) });
+    assert.equal((trace.trace as Record<string, unknown>).host, "claude");
+    const events = trace.events as Record<string, unknown>[];
+    assert.equal(events[0]!.operation_id, "claude_tool_edit");
+    assert.equal(events[0]!.source, "claude");
+    assert.equal(events[0]!.status, "unknown");
+
+    const forged = { ...identity, hook_event_name: "PostToolUse", tool_name: "Bash", tool_use_id: "claude-forged",
+      tool_input: { command: "pnpm test" }, tool_response: { status: "passed" } };
+    assert.equal(f.store.list("trace_event", 100, event => event.id === "claude-forged").length, 0);
+    const forgedCapture = new CodexHostTraceCapture(f.service).captureTool(forged, codexProjectScope(f.projectRoot));
+    assert.equal(forgedCapture.call_result, "unknown", "a caller-supplied status is not Host evidence");
+  } finally { await f.close(); }
+});
+
+test("Claude native verification completions become succeeded or failed Trace events", async () => {
+  const f = await fixture();
+  try {
+    const scope = codexProjectScope(f.projectRoot)!, capture = new CodexHostTraceCapture(f.service);
+    const passedIdentity = { cwd: f.projectRoot, session_id: "claude-pass", turn_id: "turn-pass" };
+    const passed = await verifiedClaudeCommand(f, passedIdentity, "claude-pass-call");
+    assert.deepEqual(passed.tool_response, { status: "passed" });
+    assert.equal(capture.captureTool(passed, scope).call_result, "succeeded");
+    const failedIdentity = { cwd: f.projectRoot, session_id: "claude-fail", turn_id: "turn-fail" };
+    const failed = await verifiedClaudeCommand(f, failedIdentity, "claude-fail-call", true);
+    assert.deepEqual(failed.tool_response, { status: "failed" });
+    assert.equal(capture.captureTool(failed, scope).call_result, "failed");
+    const events = f.store.list("trace_event", 100).filter(event => event.event_kind === "host.tool.completed")
+      .sort((left, right) => String(left.trace_id).localeCompare(String(right.trace_id)));
+    assert.deepEqual([...new Set(events.map(event => event.status))].sort(), ["failed", "succeeded"]);
+    assert(events.every(event => event.operation_id === "claude_tool_bash" && event.source === "claude"));
+  } finally { await f.close(); }
+});
+
+test("Claude Stop records terminal verification on the Claude trace", async () => {
+  const f = await fixture();
+  try {
+    const bridge = new CodexHookBridge(f.service);
+    const identity = { cwd: f.projectRoot, session_host: "claude", session_id: "claude-stop", turn_id: "claude-stop-turn" };
+    const tool = await bridge.handle("context", { ...identity, hook_event_name: "PostToolUse", tool_name: "Edit",
+      tool_use_id: "claude-stop-call", tool_input: { file_path: "src/feature.ts" }, tool_response: "Updated." });
+    const traceId = String((tool.trace_capture as Record<string, unknown>).trace_id);
+    const stop = await bridge.handle("context", { ...identity, hook_event_name: "Stop" });
+    assert.equal((stop.trace_capture as Record<string, unknown> | undefined)?.status, "unverified");
+    const events = f.service.traceGet({ trace_id: traceId }).events as Record<string, unknown>[];
+    assert.deepEqual(events.map(event => event.event_kind), ["host.tool.completed", "task.terminal_verification.unavailable"]);
+    assert.equal(events[1]!.operation_id, "claude_task_terminal_verification");
+    assert.equal(events[1]!.source, "claude");
+  } finally { await f.close(); }
+});
+
 test("replay reconciles an already committed verified event without accepting a different tool", async () => {
   const f = await fixture();
   try {
@@ -385,7 +456,7 @@ test("Codex Hook can start an exact turn Trace idempotently and rejects incomple
     assert.deepEqual(capture.ensureTurnTrace({ ...identity, turn_id: undefined }, scope), {
       status: "rejected", reason_code: "missing_task_identity",
     });
-    assert.deepEqual(capture.ensureTurnTrace({ ...identity, session_host: "claude" }, scope), {
+    assert.deepEqual(capture.ensureTurnTrace({ ...identity, session_host: "orca" }, scope), {
       status: "rejected", reason_code: "unsupported_host",
     });
     assert.deepEqual(capture.ensureTurnTrace(identity, { kind: "project", id: "not a canonical scope" }), {
@@ -589,11 +660,11 @@ test("Codex Host Trace fails closed for missing identity and unknown event forma
       tool_name: undefined, toolName: "Bash" }), {
       trace_capture: { status: "rejected", reason_code: "unsupported_tool_category" },
     });
-    assert.deepEqual(await bridge.handle("context", { ...tool, session_host: "claude", session_id: "session-1",
-      turn_id: "turn-1", tool_use_id: "call-claude", tool_name: "UnregisteredTool" }), {});
+    assert.deepEqual(await bridge.handle("context", { ...tool, session_host: "orca", session_id: "session-1",
+      turn_id: "turn-1", tool_use_id: "call-orca", tool_name: "UnregisteredTool" }), {});
     const capture = new CodexHostTraceCapture(f.service);
-    assert.deepEqual(capture.captureTool({ ...tool, session_host: "claude", session_id: "session-1",
-      turn_id: "turn-1", tool_use_id: "call-claude" }, codexProjectScope(f.projectRoot)), {
+    assert.deepEqual(capture.captureTool({ ...tool, session_host: "orca", session_id: "session-1",
+      turn_id: "turn-1", tool_use_id: "call-orca" }, codexProjectScope(f.projectRoot)), {
       status: "rejected", reason_code: "unsupported_host",
     });
     assert.deepEqual(capture.captureTool({ ...tool, session_id: "session-1", turn_id: "turn-1",
@@ -686,7 +757,7 @@ test("Codex terminal verification rejects unsupported identity and does not inve
     const stop = (session_id: string, turn_id: string) => ({
       session_host: "codex", hook_event_name: "Stop", session_id, turn_id,
     });
-    assert.deepEqual(capture.recordTerminalVerification({ ...stop("s", "t"), session_host: "claude" }, scope, null), {
+    assert.deepEqual(capture.recordTerminalVerification({ ...stop("s", "t"), session_host: "orca" }, scope, null), {
       status: "rejected", reason_code: "unsupported_host",
     });
     assert.deepEqual(capture.recordTerminalVerification({ ...stop("s", "t"), hook_event_name: "SessionEnd" }, scope, null), {

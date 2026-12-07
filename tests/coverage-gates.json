@@ -1986,6 +1986,16 @@
       "branches": true
     },
     {
+      "name": "usage-mcp-cli",
+      "include": [
+        "bin/craft-usage-mcp.ts"
+      ],
+      "tests": [
+        "tests/craft-usage.test.ts"
+      ],
+      "branches": true
+    },
+    {
       "name": "context-extensions",
       "include": [
         "core/context-extensions.ts"

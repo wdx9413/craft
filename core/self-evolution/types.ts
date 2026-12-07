@@ -26,6 +26,28 @@ export type SelfEvolutionStatus =
 
 export type FeedbackStatus = "confirmed" | "degraded" | "revoked";
 
+/** Structured experience handoff. It is governance history, not evidence or authority. */
+export interface SelfImprovementMemory {
+  readonly rationale: string;
+  readonly expected_effect: string;
+  readonly observed_effect: string | null;
+  readonly evaluation_context?: {
+    readonly contract_id?: string;
+    readonly verifier?: string;
+    readonly held_out?: boolean;
+    readonly scenario_key?: string;
+    readonly scope?: ScopeEnvelope;
+    readonly candidate_digest?: string;
+    readonly candidate_version?: number;
+  };
+  readonly applicability?: {
+    readonly audience?: readonly string[];
+    readonly purpose?: readonly string[];
+    readonly retention?: readonly string[];
+  };
+  readonly counterfactual_lesson?: string;
+}
+
 export type Visibility = "device" | "user" | "project" | "global";
 
 export interface ScopeEnvelope {
@@ -34,6 +56,12 @@ export interface ScopeEnvelope {
   readonly user_id?: string;
   readonly device_ids?: readonly string[];
   readonly tenant_id?: string;
+  /** Semantic owner/custodian; never inferred from a path or a model statement. */
+  readonly custody?: string;
+  readonly audience?: readonly string[];
+  readonly purpose?: readonly string[];
+  /** Retention tags such as `session`, `90d`, `long_term`; not an ACL. */
+  readonly retention?: readonly string[];
 }
 
 export type WorldEntityKind =
@@ -235,6 +263,8 @@ export interface GovernanceRecord {
   readonly scenario_key: string;
   readonly scenario_keys?: readonly string[];
   readonly subject_refs?: readonly string[];
+  readonly world_entity_refs?: readonly string[];
+  readonly world_relation_refs?: readonly string[];
   readonly domain: AssetDomain;
   readonly scope_envelope: ScopeEnvelope;
   readonly status: SelfEvolutionStatus;
@@ -250,6 +280,7 @@ export interface GovernanceRecord {
   readonly review_status?: "required" | "resolved";
   readonly created_at: string;
   readonly updated_at: string;
+  readonly content_ref?: JsonObject;
 }
 
 export interface SelfEvolutionStore {

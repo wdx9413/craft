@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { ExperienceContribution } from "../../craft-capability/capability/craft-experience/contribution.ts";
+import { ExperienceContribution } from "@craft/capability-experience/contribution";
 import { stableDigest } from "craft-common-base/digest";
 import { craftPaths } from "../core/infrastructure/paths.ts";
 import { CraftStore } from "../core/infrastructure/store.ts";

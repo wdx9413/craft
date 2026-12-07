@@ -17,8 +17,14 @@ export async function startContextSupervisor(service: CraftService, intervalMs =
       try { await client.status(); return; }
       catch {
         if (state.owned) {
-          const lock = JSON.parse(await readFile(join(service.store.paths.runtimeDir, "supervisor.lock.json"), "utf8")) as { owner_id?: string };
-          if (lock.owner_id !== supervisor.ownerId || typeof state.state.url !== "string") throw new Error("owned Context supervisor lock is unavailable");
+          // A lock we cannot read is not evidence of another owner. Treat it as
+          // missing and let startOrReuse decide, instead of failing the recovery
+          // loop on a torn write.
+          const lock = await readFile(join(service.store.paths.runtimeDir, "supervisor.lock.json"), "utf8")
+            .then((text) => JSON.parse(text) as { owner_id?: string })
+            .catch(() => undefined);
+          if (lock !== undefined && lock.owner_id !== supervisor.ownerId) throw new Error("owned Context supervisor lock is unavailable");
+          if (lock === undefined || typeof state.state.url !== "string") { state = await supervisor.startOrReuse(); return; }
           const health = await fetch(new URL("/health", state.state.url), { headers: { authorization: `Bearer ${supervisor.ownerId}` }, signal: AbortSignal.timeout(1_000) });
           const body = await health.json() as { status?: string; owner_id?: string };
           if (!health.ok || body.status !== "ok" || body.owner_id !== supervisor.ownerId) throw new Error("owned Context supervisor health check failed");

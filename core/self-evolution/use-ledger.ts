@@ -47,8 +47,22 @@ export function hasSuccessfulUse(store: SelfEvolutionStore, recordId: string): b
   return [...byIdentity.values()].some(stages => stages.has("opened") && stages.has("applied") && stages.has("outcome"));
 }
 
-export function effectScore(store: SelfEvolutionStore, recordId: string): number {
+export interface EffectScoreDetail {
+  readonly score: number;
+  readonly confidence: number;
+  readonly sample_count: number;
+}
+
+/** Outcome evidence is sparse at first, so ranking exposes sample confidence. */
+export function effectScoreDetail(store: SelfEvolutionStore, recordId: string): EffectScoreDetail {
   const rows = store.list(USE_LEDGER_KIND, 1000, (row) => row.record_id === recordId, false) as unknown as UseEvent[];
-  return rows.filter(row => row.stage === "outcome" && row.outcome === "pass").length
-    - rows.filter(row => row.stage === "outcome" && row.outcome === "fail").length;
+  const outcomes = rows.filter(row => row.stage === "outcome");
+  const score = outcomes.filter(row => row.outcome === "pass").length
+    - outcomes.filter(row => row.outcome === "fail").length;
+  const sampleCount = outcomes.filter(row => row.outcome === "pass" || row.outcome === "fail").length;
+  return { score, confidence: Math.min(1, sampleCount / 5), sample_count: sampleCount };
+}
+
+export function effectScore(store: SelfEvolutionStore, recordId: string): number {
+  return effectScoreDetail(store, recordId).score;
 }

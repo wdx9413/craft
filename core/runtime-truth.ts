@@ -3,7 +3,8 @@ import type { JsonObject } from "./infrastructure/store.ts";
 import { object, text } from "./validation.ts";
 import { digestJson } from "./digest.ts";
 import { compact } from "./compaction.ts";
-import { DEFAULT_RULES, Sanitizer, type Json } from '@craft/capability-datasec/rules';
+import { Sanitizer, type Json } from '@craft/capability-datasec/rules';
+import { resolveDatasecPolicy } from "./datasec-policy.ts";
 
 export { TRACE_SCHEMA, TRACE_SCHEMA_REVISION, standardizeTrace, traceCorrelation, toOtlpTrace, exportOtlp } from 'craft-common-log/otlp';
 export type { OtlpFetch, OtlpFetchResponse } from 'craft-common-log/otlp';
@@ -75,7 +76,7 @@ export const MAX_TOOL_RESULT_CHARS = 8_000;
 
 export function truncateToolResult(result: JsonObject, maxChars = MAX_TOOL_RESULT_CHARS): JsonObject {
   const originalChars = JSON.stringify(result).length;
-  const sanitizer = new Sanitizer(DEFAULT_RULES.map((rule) => ({ ...rule, enabled: true })), () => "[REDACTED]");
+  const sanitizer = new Sanitizer(resolveDatasecPolicy({ allRules: true }).rules, () => "[REDACTED]");
   const safe = clean(sanitizer.value(result as Json)) as JsonObject;
   const encoded = JSON.stringify(safe);
   if (encoded.length <= maxChars) return safe;

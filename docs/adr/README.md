@@ -42,11 +42,20 @@
 | [0036](0036-learning-worker-outlives-host.md) | 学习 Worker 生命周期独立于 Host；各子能力保留自己的晋级门槛 |
 | [0037](0037-evolution-thresholds-follow-evidence-purpose.md) | 自进化门槛按证据用途分层：项目内复现、配对筛查、效果判断和跨项目 Shadow 不互相替代 |
 | [0038](0038-historical-session-replay-provenance-and-cleanup.md) | 历史会话回放候选绑定批次来源；清理只撤销纯回放资产，不误删正常来源 |
+| [0039](0039-craft-context-sub-capabilities-self-evolution-assessment.md) | craft-context 四个子能力作为 Codex 插件的自进化链路评估与缺项 |
+| [0040](0040-craft-context-self-evolution-content-accumulation.md) | Craft Context 自进化内容积累与复用链路 |
 | [0041](0041-reference-pilot-as-self-evolution-acceptance-bar.md) | Reference Pilot 自进化验收标准 |
 | [0042](0042-plugin-evaluator-boundary-for-craft-context.md) | Craft Context 插件评测边界 |
 | [0043](0043-experience-beyond-procedures.md) | 经验不限于流程，候选与执行权限分离 |
 | [0044](0044-verified-task-observations-enter-experience-value-gate.md) | 已验证任务观察进入 Experience 价值门禁，候选保持选择性 |
 | [0045](0045-codex-session-closeout-governance-review.md) | 通过 Codex 会话收尾入口运行有界治理维护 |
+| [0046](0046-three-layer-self-evolution-ontology.md) | 自进化本体按对象、关系、动作三层组织 |
+| [0047](0047-sim-is-governance-event.md) | SIM 是治理事件，不是新资产类型 |
+| [0048](0048-human-readable-content-tree-and-index-separation.md) | 人读 Markdown 是正文源，索引与镜像可重建 |
+| [0049](0049-package-graph-gate-is-a-baseline-ratchet.md) | 包级依赖图以基线棘轮门禁固化：只许下降、不许上升，按文件名单防换位 |
+| [0050](0050-package-names-follow-roles-contracts-renamed-last.md) | 包名跟随角色；`craft-common-base` 的角色是 contracts，改名最后落地 |
+| [0051](0051-evaluator-imports-no-subject-implementation.md) | 评测器不 import 被测实现；Craft 一致性套件搬入 `craft`，引擎保持通用 |
+| [0052](0052-capability-pack-descriptor-drives-plugins.md) | 能力包是插件源的描述符，插件包是它的发行投影；产品目录从描述符推导，第三方经 `CRAFT_CAPABILITY_PACKS` 接入 |
 
 ## 与技术文档的关系
 
@@ -71,5 +80,6 @@
 | 0036 | [持久化自进化 Worker 设计稿](../superpowers/specs/2026-11-21-durable-learning-worker-design.md)、[Worker 部署说明](../../deploy/experience-learning/README.md) |
 | 0037 | [Codex 自进化理想态规划](../product/craft-context-codex-self-evolution-ideal-state.zh-CN.md)、[自进化本体论与评测闭环](../technical/modules/self-evolution-ontology.md) |
 | 0038 | [持久化自进化 Worker 设计稿](../superpowers/specs/2026-11-21-durable-learning-worker-design.md) |
-| [0039](0039-craft-context-sub-capabilities-self-evolution-assessment.md) | craft-context 四个子能力作为 Codex 插件的自进化链路评估与缺项 |
-| [0040](0040-craft-context-self-evolution-content-accumulation.md) | Craft Context 自进化内容积累与复用链路 |
+| 0048 | [自进化状态与文档对账](../product/craft-context-self-evolution-status.zh-CN.md)、[使用、诊断与回滚](../product/craft-context-self-evolution-operations.zh-CN.md) |
+| 0049、0050、0051 | [包级分层与存储契约：目标设计](../architecture/dependency-design.md)、[六仓库边界与依赖](../architecture/repo-boundaries.md)、[质量工具与 CI](../standards/quality-tooling.md) |
+| 0052 | [能力包与插件包：边界、遗留设计与通用注册](../architecture/capability-pack-design.md) |

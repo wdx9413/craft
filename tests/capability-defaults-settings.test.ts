@@ -34,8 +34,29 @@ test("normalizeSettings fills missing capabilities and rejects malformed values"
   } finally { rmSync(paths.root, { recursive: true, force: true }); }
 });
 
-test("saveSettingsSync persists disable/uninstall records in settings.json", () => {
+test("datasec settings default to silent mode and validate mode, rules and gateway", () => {
   const paths = temporaryPaths();
+  try {
+    assert.deepEqual(defaultSettings(paths).datasec, { mode: "silent", rules: [], gateway: { enabled: false, port: 3427 } });
+    const loaded = normalizeSettings({ datasec: { mode: "ask", rules: ["ipv4", "ipv4", "bank"], gateway: { enabled: true, port: 4000 } } }, paths);
+    assert.deepEqual(loaded.datasec, { mode: "ask", rules: ["ipv4", "bank"], gateway: { enabled: true, port: 4000 } });
+    assert.throws(() => normalizeSettings({ datasec: { mode: "always" } }, paths), /datasec.mode/u);
+    assert.throws(() => normalizeSettings({ datasec: { rules: ["nope"] } }, paths), /unknown entries/u);
+    assert.throws(() => normalizeSettings({ datasec: { gateway: { port: 0 } } }, paths), /datasec.gateway.port/u);
+  } finally { rmSync(paths.root, { recursive: true, force: true }); }
+});
+
+test("saveSettingsSync merges datasec mode without dropping the other fields", () => {
+  const paths = temporaryPaths();
+  try {
+    saveSettingsSync({ datasec: { mode: "notify", rules: ["ipv4"] } }, paths);
+    const saved = saveSettingsSync({ datasec: { mode: "ask" } }, paths).datasec;
+    assert.deepEqual(saved, { mode: "ask", rules: ["ipv4"], gateway: { enabled: false, port: 3427 } });
+    assert.equal(loadSettingsSync(paths).datasec.mode, "ask");
+  } finally { rmSync(paths.root, { recursive: true, force: true }); }
+});
+
+test("saveSettingsSync persists disable/uninstall records in settings.json", () => {  const paths = temporaryPaths();
   try {
     const saved = saveSettingsSync({ capabilities: { installed: ["craft-context"], disabled: ["craft-datasec"] } }, paths);
     assert.deepEqual(saved.capabilities.installed, ["craft-context"]);

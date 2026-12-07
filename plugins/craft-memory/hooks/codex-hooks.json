@@ -1,9 +1,54 @@
 {
   "description": "Resolve scoped Craft Memory and automatically capture classified stable facts into the session tier.",
   "hooks": {
-    "SessionStart": [{ "hooks": [{ "type": "command", "command": "node \"${PLUGIN_ROOT}/dist/plugin/craft-codex-hook.cjs\" --member memory", "timeout": 3, "statusMessage": "Checking Craft Memory lifecycle" }] }],
-    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "node \"${PLUGIN_ROOT}/dist/plugin/craft-codex-hook.cjs\" --member memory", "timeout": 3, "additionalContextLimit": 150, "statusMessage": "Resolving scoped Craft Memory" }] }],
-    "Stop": [{ "hooks": [{ "type": "command", "command": "node \"${PLUGIN_ROOT}/dist/plugin/craft-codex-hook.cjs\" --member memory", "timeout": 3, "statusMessage": "Closing Craft Memory turn" }] }],
-    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "node \"${PLUGIN_ROOT}/dist/plugin/craft-codex-hook.cjs\" --member memory", "timeout": 3, "statusMessage": "Closing Craft Memory session" }] }]
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${PLUGIN_ROOT}/hooks/craft-node.sh\" \"${PLUGIN_ROOT}/dist/plugin/craft-codex-hook.cjs\" --member memory",
+            "timeout": 10,
+            "statusMessage": "Checking Craft Memory lifecycle"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${PLUGIN_ROOT}/hooks/craft-node.sh\" \"${PLUGIN_ROOT}/dist/plugin/craft-codex-hook.cjs\" --member memory",
+            "timeout": 20,
+            "additionalContextLimit": 150,
+            "statusMessage": "Resolving scoped Craft Memory"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${PLUGIN_ROOT}/hooks/craft-node.sh\" \"${PLUGIN_ROOT}/dist/plugin/craft-codex-hook.cjs\" --member memory",
+            "timeout": 10,
+            "statusMessage": "Closing Craft Memory turn"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${PLUGIN_ROOT}/hooks/craft-node.sh\" \"${PLUGIN_ROOT}/dist/plugin/craft-codex-hook.cjs\" --member memory",
+            "timeout": 10,
+            "statusMessage": "Closing Craft Memory session"
+          }
+        ]
+      }
+    ]
   }
 }

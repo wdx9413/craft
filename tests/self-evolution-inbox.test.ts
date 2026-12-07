@@ -129,10 +129,13 @@ test("inbox entry exposes evidence, version, reuse and verification metadata onl
   });
   const entry = inbox.buckets.current[0];
   assert.ok(entry);
-  assert.equal(entry.version, 2);
+  // v1 candidate → v2 promotion history → v3 SIM experience event.
+  assert.equal(entry.version, 3);
   assert.equal(entry.promotion_count, 1);
   assert.equal(entry.evaluation_refs.length, 1);
   assert.equal(entry.why_reused.includes("status:project_current"), true);
   assert.equal(entry.why_reused.includes("scenario:coding"), true);
   assert.equal(typeof entry.last_verified_at, "string");
+  assert.equal(entry.human_readable, false);
+  assert.equal(entry.content_ref, null);
 });

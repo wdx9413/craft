@@ -7,7 +7,10 @@ import { join, resolve } from "node:path";
 import { build } from "esbuild";
 import { prepareTypeScriptCompiler } from "../scripts/release/prepare-typescript-compiler.ts";
 
-const capabilityRoot = resolve(import.meta.dirname, "../../craft-capability/capability");
+// The capability packages were flattened from craft-capability/capability/* to
+// craft-capability/*; this path must follow that move or the test silently
+// reads a directory that no longer exists.
+const capabilityRoot = resolve(import.meta.dirname, "../../craft-capability");
 import { pathToFileURL } from "node:url";
 const codebaseModule = (name: string) => pathToFileURL(join(capabilityRoot, "craft-codebase", name)).href;
 test("source semantic modules read version metadata without initializing TypeScript", () => {
@@ -20,7 +23,7 @@ test("source semantic modules read version metadata without initializing TypeScr
     const runtime=await import(${JSON.stringify(codebaseModule("typescript-runtime.ts"))});
     const compiler=runtime.getTypeScript(); assert.equal(runtime.getTypeScript(),compiler);
     assert.equal(compiler.version,runtime.getTypeScriptVersion()); assert.ok(require.cache[entry]);
-  `], { cwd: resolve("."), encoding: "utf8" });
+  `], { cwd: capabilityRoot, encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
 });
 

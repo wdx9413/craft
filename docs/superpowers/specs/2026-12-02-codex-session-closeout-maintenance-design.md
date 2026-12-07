@@ -23,7 +23,7 @@
 | CLI 已暴露 Notes 候选查询、资格核验、确认和 resolve 等操作。 | `craft/core/cli.ts` 中的 Notes locations 命令 |
 | Memory maintenance 工具存在于 MCP 和 Worker 路径，CLI 没有统一的四域收尾命令。 | `craft/core/mcp/tool-catalog.ts`、`craft/core/interfaces/memory-archive-worker.ts` |
 | Experience Procedure 通过 Experience owner 与 Learning Worker 评测治理，Procedure 的路由资格依赖独立门槛。 | [Experience task trace distillation](2026-11-26-experience-task-trace-distillation-design.md)、[ADR-0033](../../adr/0033-experience-runbooks-are-governed-procedures.md) |
-| Notes 能力当前实现了使用证据、资格核验和人工确认；已确认条目才进入默认召回。 | [Notes lifecycle](../../../../craft-capability/capability/craft-notes/craft-note-lifecycle.ts)、[Notes audit](../../research/craft-notes-capture-and-retrieval-audit-2026-12-02.md) |
+| Notes 能力当前实现了使用证据、资格核验和人工确认；已确认条目才进入默认召回。 | [Notes lifecycle](../../../../craft-capability/craft-notes/craft-note-lifecycle.ts)、[Notes audit](../../research/craft-notes-capture-and-retrieval-audit-2026-12-02.md) |
 
 上述是源码能力检查，不证明新 Skill 已实现，也不证明已安装 Host 提供归档前按钮。
 

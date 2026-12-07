@@ -48,9 +48,73 @@ async function ready(type="condition",initialValues:JsonObject={approved:true},c
   return {...f,g,e,facts,decisionArgs:args};
 }
 
-test("missing decision facts block without changing the graph",async()=>{
-  const f=await ready("condition",{});try{assert.equal(f.service.procedureDecisionEvaluate(f.decisionArgs()).status,"blocked");}finally{await f.close();}
+test("missing decision facts block without changing the graph, and record a content-free deviation",async()=>{
+  const f=await ready("condition",{});try{
+    const result=f.service.procedureDecisionEvaluate(f.decisionArgs());
+    assert.equal(result.status,"blocked");
+    assert.equal(result.reason,"decision_inputs_or_evaluator_unavailable");
+    const deviations=f.store.list("procedure_graph_deviation",10);
+    assert.equal(deviations.length,1);
+    const deviation=deviations[0]!;
+    assert.equal(deviation.invocation_id,"invoke");
+    assert.equal(deviation.node_id,"choice");
+    assert.deepEqual(deviation.expected_edge_ids,["approved","repair"]);
+    assert.equal(deviation.host_execution_authority,false);
+    assert.equal(deviation.content_stored,false);
+    assert.equal(f.store.count("procedure_host_decision"),0);
+    assert.equal(f.store.count("procedure_graph_transition"),0);
+    assert.equal(f.service.procedureDecisionEvaluate(f.decisionArgs()).status,"blocked");
+    assert.equal(f.store.count("procedure_graph_deviation"),1);
+  }finally{await f.close();}
 });
+test("a graph deviation can propose a non-routeable candidate version without advancing the invocation", async () => {
+  const f = await ready("condition", {});
+  try {
+    const blocked = f.service.procedureDecisionEvaluate(f.decisionArgs());
+    const deviationId = String(blocked.deviation_id);
+    const run = f.store.get("procedure_invocation", "invoke");
+    const procedure = f.store.get("experience_procedure", String(run.procedure_id));
+    const definitionRef = procedure.definition_ref as JsonObject;
+    const definition = (f.store as unknown as { rawRecords(kind: string): Array<{ id: string; payload: JsonObject }> }).rawRecords(String(definitionRef.kind))
+      .find(item => item.id === definitionRef.id)?.payload as JsonObject;
+    const patch = { definition: { ...definition, title: "W3 candidate" } };
+    const args = { invocation_id: "invoke", deviation_id: deviationId, expected_version: Number(run.version), scope,
+      decision_id: "replan-1", candidate_patch: patch };
+    const result = f.service.procedureGraphDeviationReplan(args);
+    assert.equal(result.status, "replan_proposed");
+    assert.equal(result.host_execution_authority, false);
+    assert.equal(result.current_version, 0);
+    assert.equal(result.test_version, 2);
+    assert.equal((result.candidate as JsonObject).routeable, false);
+    assert.equal(f.store.get("procedure_invocation", "invoke").lifecycle, "active");
+    assert.equal(f.store.count("procedure_graph_transition"), 0);
+    assert.equal(f.store.get("procedure_graph_deviation", deviationId).status, "replan_proposed");
+    assert.equal(f.service.procedureGraphDeviationReplan(args).idempotent, true);
+  } finally { await f.close(); }
+});
+
+test("a replan candidate cannot widen a read-only subscenario to local_write", async () => {
+  const f = await ready("condition", {});
+  try {
+    const blocked = f.service.procedureDecisionEvaluate(f.decisionArgs());
+    const deviationId = String(blocked.deviation_id);
+    const run = f.store.get("procedure_invocation", "invoke");
+    const procedure = f.store.get("experience_procedure", String(run.procedure_id));
+    const definitionRef = procedure.definition_ref as JsonObject;
+    const invalidNodeGraph = { ...f.g, nodes: (f.g.nodes as JsonObject[]).map(node =>
+      node.id === "choice" ? { ...node, side_effect: "local_write" } : node) };
+    const invalid = { nodes: (f.g.nodes as JsonObject[]).map(node =>
+      node.id === "choice" ? { ...node, side_effect: "local_write" } : node),
+      graph_control: { ...(f.g.graph_control as JsonObject), subscenarios:
+        ((f.g.graph_control as JsonObject).subscenarios as JsonObject[]).map(scenario => ({ ...scenario, allowed_effects: ["read_only"] })) } };
+    assert.throws(() => f.service.procedureGraphDeviationReplan({ invocation_id: "invoke", deviation_id: deviationId,
+      expected_version: Number(run.version), scope, decision_id: "replan-invalid", candidate_patch: invalid }), /effect denied/u);
+    assert.equal(f.store.count("procedure_graph_deviation_replan"), 0);
+    assert.equal(f.store.get("procedure_invocation", "invoke").lifecycle, "active");
+    assert.equal(f.store.count("procedure_graph_transition"), 0);
+  } finally { await f.close(); }
+});
+
 test("current program facts advance one declared edge; retries are idempotent and raw self-reported percentages cannot replace facts",async()=>{
   const f=await ready();try{
     f.facts({approved:true});const args=f.decisionArgs({values:{approved:false}});

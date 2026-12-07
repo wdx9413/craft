@@ -172,6 +172,7 @@ export class FileGovernanceStore implements SelfEvolutionStore {
     this.filePath = resolve(options.filePath);
     this.now = options.now ?? (() => new Date().toISOString());
     this.rows = existsSync(this.filePath) ? parseRows(readRegularFile(this.filePath), this.filePath) : {};
+    if (Object.keys(this.rows).length) this.mirrorAll();
   }
 
   find(kind: string, id: string, version?: number, hydrate?: boolean): JsonObject | null {
@@ -235,6 +236,69 @@ export class FileGovernanceStore implements SelfEvolutionStore {
   private persist(): void {
     const value: GovernanceStoreFile = { schema_version: GOVERNANCE_SCHEMA_VERSION, rows: this.rows };
     atomicWriteJson(this.filePath, value);
+    this.mirrorAll();
+  }
+
+  /**
+   * Every governance record gets a human-readable metadata sidecar next to the
+   * governance JSON. Bodies stay in content_ref; this file only makes the
+   * record's status, scope, history and readability discoverable in the folder.
+   */
+  private mirrorAll(): void {
+    const directory = join(dirname(this.filePath), "records");
+    try {
+      ensureRegularDirectory(directory);
+      for (const row of Object.values(this.rows)) {
+        if (typeof row.asset_kind !== "string" || typeof row.id !== "string") continue;
+        const digest = createHash("sha256").update(row.id).digest("hex").slice(0, 12);
+        const safeId = row.id.replace(/[^A-Za-z0-9._-]/gu, "_").slice(0, 80);
+        const path = join(directory, `${safeId}-${digest}.md`);
+        const scope = row.scope_envelope as JsonObject | undefined;
+        const contentRef = row.content_ref as JsonObject | undefined;
+        const history = Array.isArray(row.history) ? row.history as JsonObject[] : [];
+        const feedback = Array.isArray(row.feedback) ? row.feedback as JsonObject[] : [];
+        const lines = [
+          "---",
+          `record_id: ${JSON.stringify(String(row.id))}`,
+          `asset_kind: ${JSON.stringify(String(row.asset_kind))}`,
+          `status: ${JSON.stringify(String(row.status ?? "unknown"))}`,
+          `scenario_key: ${JSON.stringify(String(row.scenario_key ?? ""))}`,
+          `version: ${Number(row.version ?? 1)}`,
+          `content_digest: ${JSON.stringify(String(row.content_digest ?? ""))}`,
+          `scope_visibility: ${JSON.stringify(String(scope?.visibility ?? ""))}`,
+          `scope_project_ids: ${JSON.stringify(Array.isArray(scope?.project_ids) ? scope.project_ids.join(", ") : "")}`,
+          `human_readable: ${contentRef && typeof contentRef.path === "string" ? "true" : "false"}`,
+          `content_ref: ${JSON.stringify(contentRef && typeof contentRef.path === "string" ? String(contentRef.path) : "")}`,
+          `updated_at: ${JSON.stringify(String(row.updated_at ?? ""))}`,
+          "---",
+          "",
+          `# ${String(row.asset_kind)} · ${String(row.scenario_key ?? "")}`,
+          "",
+          `- 状态：${String(row.status ?? "unknown")}`,
+          `- 范围：${String(scope?.visibility ?? "未记录")}${Array.isArray(scope?.project_ids) && scope.project_ids.length ? ` / ${scope.project_ids.join(", ")}` : ""}`,
+          `- 版本：${Number(row.version ?? 1)}`,
+          `- 内容摘要：${String(row.content_digest ?? "")}`,
+          `- 正文：${contentRef && typeof contentRef.path === "string" ? String(contentRef.path) : "尚未导出 Markdown 正文"}`,
+          "",
+          "## 历史",
+          "",
+          ...(history.length ? history.map(event => `- ${String(event.type ?? "event")} · ${String(event.at ?? "")}${event.status ? ` · ${String(event.status)}` : ""}`) : ["- 暂无"]),
+          "",
+          "## 反馈",
+          "",
+          ...(feedback.length ? feedback.map(item => `- ${String(item.status ?? "feedback")} · ${String(item.at ?? "")}`) : ["- 暂无"]),
+          "",
+          "<!-- 本文件是治理元数据镜像；正文以 content_ref 指向的 Markdown 为准。 -->",
+          "",
+        ];
+        const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
+        writeFileSync(temporary, lines.join("\n"), { encoding: "utf8", mode: 0o600, flag: "wx" });
+        renameSync(temporary, path);
+      }
+    } catch {
+      // A read-only or partially mounted governance store must not fail the
+      // governance write because a convenience mirror could not be written.
+    }
   }
 
 

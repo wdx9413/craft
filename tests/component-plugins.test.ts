@@ -16,7 +16,7 @@ import { MCP_PRODUCT_NAMES, productSurfaceOf, resolveMcpProductMode } from "../c
 import { RELEASE_PRODUCTS, releaseProductVersion } from "../core/release-catalog.ts";
 
 const components = RELEASE_PRODUCTS.map((product) => product.name);
-const internalComponentSurfaces = ["component-context", "component-quality", "component-knowledge", "component-memory", "component-capability", "component-skill-quality", "component-experience", "component-codebase"] as const;
+const internalComponentSurfaces = ["component-context", "component-context-evolution", "component-quality", "component-knowledge", "component-memory", "component-capability", "component-skill-quality", "component-experience", "component-codebase"] as const;
 
 test("MCP launch modes resolve the bounded Context Agent product and retained internal component modes", () => {
   assert.deepEqual(MCP_PRODUCT_NAMES, ["full", "context", "knowledge", "memory", "experience", "codebase", "notes", "eval", "runtime"]);
@@ -54,6 +54,14 @@ test("the Memory-owned surface exposes asynchronous promotion only to its owner"
 test("the Experience daily surface exposes controlled evaluation finalization", () => {
   assert(surfaceToolNames("component-experience-daily").includes("craft_learning_cycle_evaluation_finalize"));
   assert(surfaceToolNames("component-context-agent").includes("craft_learning_cycle_evaluation_finalize"));
+});
+
+test("the Context Agent and owned surfaces expose human-readable Markdown tools", () => {
+  const markdownTools = ["craft_context_markdown_export", "craft_context_markdown_view", "craft_context_markdown_browse"];
+  for (const surface of ["component-context-agent", "component-context-owned", "component-context-complete"] as const) {
+    const exposed = surfaceToolNames(surface);
+    for (const name of markdownTools) assert(exposed.includes(name), `${surface} must expose ${name}`);
+  }
 });
 
 test("the internal Context worker retains the complete component surfaces", () => {
@@ -282,7 +290,10 @@ test("the complete context plugin declares one command-only lifecycle Hook for C
       for (const group of Object.values(config.hooks).flat()) {
         for (const handler of group.hooks) {
         assert.equal(handler.type, "command");
-          assert.equal(handler.command, `node "\${${root}}/dist/plugin/craft-codex-hook.cjs" --member ${contract.member}${root === "CLAUDE_PLUGIN_ROOT" ? " --host claude" : ""}`);
+          // Launch through the Node-discovery shim, not bare `node`: a GUI-launched
+          // Host can carry empty version-manager shim dirs on PATH, and the shim
+          // probes candidates against the bundles' Node >= 23 requirement.
+          assert.equal(handler.command, `bash "\${${root}}/hooks/craft-node.sh" "\${${root}}/dist/plugin/craft-codex-hook.cjs" --member ${contract.member}${root === "CLAUDE_PLUGIN_ROOT" ? " --host claude" : ""}`);
         }
       }
     }
@@ -290,10 +301,28 @@ test("the complete context plugin declares one command-only lifecycle Hook for C
 });
 
 test("Datasec keeps session mappings available for resumed sessions", async () => {
+  // The Claude manifest is the fail-closed policy surface: if the redaction hook cannot
+  // run, a tool result must not pass through unredacted, so the policy events declare
+  // `onFailure: "block"`. SessionEnd is teardown, not policy — a sweep failure must
+  // never block session exit, and the mapping sweep itself must stay registered.
+  // The Codex manifest stays declarative-only: `onFailure` is not part of the
+  // documented Codex hook schema, and the hook already fails closed in-process.
   for (const path of ["plugins/craft-datasec/hooks/codex-hooks.json", "plugins/craft-datasec/hooks/hooks.json"]) {
     const config = JSON.parse(await readFile(path, "utf8")) as { hooks: Record<string, unknown> };
-    assert.equal(config.hooks.SessionEnd, undefined);
+    assert(config.hooks.SessionEnd, `${path} must keep its SessionEnd mapping sweep`);
     assert(config.hooks.PostToolUse, `${path} must keep its synchronous redaction hook`);
+    const expectBlock = path.endsWith("hooks/hooks.json");
+    for (const event of ["PreToolUse", "PostToolUse"]) {
+      const handlers = (config.hooks[event] as Array<{ hooks: Array<{ onFailure?: string }> }> ?? []).flatMap((entry) => entry.hooks);
+      assert(handlers.length, `${path} ${event} must have at least one handler`);
+      for (const handler of handlers) {
+        assert.equal(handler.onFailure, expectBlock ? "block" : undefined,
+          `${path} ${event} onFailure must ${expectBlock ? 'be "block" (fail closed)' : "be absent"}`);
+      }
+    }
+    for (const handler of (config.hooks.SessionEnd as Array<{ hooks: Array<{ onFailure?: string }> }>).flatMap((entry) => entry.hooks)) {
+      assert.equal(handler.onFailure, undefined, `${path} SessionEnd teardown must never block`);
+    }
   }
 });
 

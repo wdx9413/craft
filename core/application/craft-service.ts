@@ -20,6 +20,8 @@ import { assessKnowledgeEvaluationProvenance, knowledgeClaimPromotionProofVerifi
 import { knowledgeTaskContract } from "../knowledge-task-contract.ts";
 import { procedureHostControl } from "./procedure-host-control.ts";
 import { procedureDecisionEvaluate } from "./procedure-decision.ts";
+import { procedureGraphDeviationReplan } from "./use-cases/procedure-deviation-replan.ts";
+import { learningCycleFailureRevision } from "./use-cases/learning-cycle-revision.ts";
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative as relativePath, resolve, win32 } from "node:path";
@@ -55,7 +57,8 @@ import { decideExecution } from "../execution-policy.ts";
 import { assessMcpMigration, createCredentialResolver, distributionPlan, firstRunReadiness, isolationCapability, negotiateProtocolVersion, readCredentialFile } from "../distribution-and-first-run.ts";
 import { Bm25Index, buildExperienceRecord, decideExperienceCapture, fuseRankings } from "../context-retrieval-capture.ts";
 import { activeProcedure, belongsToRetiredScenario } from '@craft/capability-experience/procedure-release';
-import { DEFAULT_RULES, Sanitizer } from '@craft/capability-datasec/rules';
+import { Sanitizer } from '@craft/capability-datasec/rules';
+import { resolveDatasecPolicy } from "../datasec-policy.ts";
 import { pilotRecordId, pilotStatusProjection, reconcilePilotWorker, reviewPilotPlan, routeWorker, splitPilotInput } from "../pilot-orchestrator.ts";
 import { detectCoordinatorConflicts, resolveCoordinatorDirectory, type CoordinatorDirectory } from "../pilot-coordinator.ts";
 import { canonicalRootPath, verifiedWorkspaceRoot } from "../workspace.ts";
@@ -425,7 +428,7 @@ export class CraftService extends ServiceFoundation {
       proposeMemory: (args) => this.memoryCandidatePropose(args),
       recordEvidence: (args) => this.evidenceRecord(args, true), saveClaim: (args) => this.knowledgeClaimSave(args),
     });
-    const noteSanitizer = new Sanitizer(DEFAULT_RULES.map(rule => ({ ...rule, enabled: true })), () => "[REDACTED]");
+    const noteSanitizer = new Sanitizer(resolveDatasecPolicy({ allRules: true }).rules, () => "[REDACTED]");
     const validateNoteText = (value: string): void => {
       if (noteSanitizer.text(value) !== value) throw new Error("note appears to contain DataSec-sensitive content");
     };
@@ -447,6 +450,8 @@ export class CraftService extends ServiceFoundation {
 
   procedureHostControl(args: JsonObject): JsonObject { return procedureHostControl(this, args); }
   procedureDecisionEvaluate(args: JsonObject): JsonObject { return procedureDecisionEvaluate(this, args); }
+  procedureGraphDeviationReplan(args: JsonObject): JsonObject { return procedureGraphDeviationReplan(this, args); }
+  learningCycleFailureRevision(args: JsonObject): JsonObject { return learningCycleFailureRevision(this, args); }
   procedureConfigurationSave(args: JsonObject): JsonObject { return new ProcedureConfiguration(this.store).save(args); }
   experienceGraphInspect(args: JsonObject): JsonObject {
     const graphs = new ExperienceGraphAssets(this.store);
@@ -1012,9 +1017,8 @@ export class CraftService extends ServiceFoundation {
       typeof args.summary === "string" ? args.summary.trim() : text(args.summary, "summary");
     // 正文用全部规则（含凭据）；发件人/主题只去凭据，避免把邮箱打码成
     // "a*@x.com" 导致用户看不出是谁发的。
-    const allRules = DEFAULT_RULES.map((rule) => ({ ...rule, enabled: true }));
-    const credentialRules = DEFAULT_RULES.filter((rule) => ["api_key", "password", "jwt", "private_key"].includes(rule.name))
-      .map((rule) => ({ ...rule, enabled: true }));
+    const allRules = resolveDatasecPolicy({ allRules: true }).rules;
+    const credentialRules = allRules.filter((rule) => ["api_key", "password", "jwt", "private_key"].includes(rule.name));
     const scrubBody = new Sanitizer(allRules, () => "[REDACTED]");
     const scrubLabel = new Sanitizer(credentialRules, () => "[REDACTED]");
     return this.messageRecord({ source,

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { stableDigest } from "craft-common-base/digest";
-import { ExperienceContribution } from "../../craft-capability/capability/craft-experience/contribution.ts";
+import { ExperienceContribution } from "@craft/capability-experience/contribution";
 import { craftPaths } from "../core/infrastructure/paths.ts";
 import { CraftStore, type JsonObject } from "../core/infrastructure/store.ts";
 import { CraftService } from "../core/service.ts";

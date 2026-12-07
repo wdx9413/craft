@@ -1,5 +1,6 @@
 import type { JsonObject } from "./infrastructure/store.ts";
-import { DEFAULT_RULES, Sanitizer } from '@craft/capability-datasec/rules';
+import { Sanitizer } from '@craft/capability-datasec/rules';
+import { resolveDatasecPolicy, type DataSecPolicy } from "./datasec-policy.ts";
 
 export interface EgressProviderBinding { base_url: string; chat_path: string }
 export interface EgressRequestBinding { url: string; body: JsonObject }
@@ -35,9 +36,10 @@ function scrubValue(value: unknown, sanitizer: Sanitizer, depth = 0, sensitive =
 }
 
 /** Final content and destination check used immediately before a transport sends bytes. */
-export function sanitizeModelEgressRequest<T extends EgressRequestBinding>(spec: EgressProviderBinding, request: T): T {
+export function sanitizeModelEgressRequest<T extends EgressRequestBinding>(spec: EgressProviderBinding, request: T,
+  policy: DataSecPolicy = resolveDatasecPolicy({ includeCredentials: true })): T {
   if (request.url !== `${spec.base_url}${spec.chat_path}`) throw new Error("Model request destination does not match the configured provider");
   if (!request.body || typeof request.body !== "object" || Array.isArray(request.body)) throw new Error("Model request body must be an object");
-  const sanitizer = new Sanitizer(DEFAULT_RULES.map(rule => ({ ...rule, enabled: true })), () => "[REDACTED]");
+  const sanitizer = new Sanitizer(policy.rules, () => "[REDACTED]");
   return { ...request, body: scrubValue(request.body, sanitizer) as JsonObject };
 }

@@ -21,6 +21,8 @@ export const PROJECT_EVOLUTION_TOOLS = [
   "craft_evolution_research_impact", "craft_evolution_research_forget", "craft_evolution_replication_propose",
   "craft_evolution_travel_capture", "craft_evolution_travel_recall", "craft_evolution_travel_apply", "craft_evolution_travel_forget",
   "craft_evolution_creation_write", "craft_evolution_creation_recall", "craft_evolution_creation_apply", "craft_evolution_creation_forget",
+  "craft_context_markdown_export", "craft_context_markdown_view", "craft_context_markdown_browse",
+  "craft_procedure_graph_deviation_replan", "craft_learning_cycle_failure_revision",
 ] as const;
 
 export const PROJECT_EVOLUTION_TOOL_NAMES: ReadonlySet<string> = new Set(PROJECT_EVOLUTION_TOOLS);
@@ -39,6 +41,7 @@ export const PROJECT_BOUND_EXPERIENCE_TOOLS = [
   "craft_experience_asset_inspect", "craft_experience_asset_restore", "craft_experience_graph_edit", "craft_experience_graph_inspect",
   "craft_procedure_plan", "craft_procedure_configuration_save", "craft_procedure_create", "craft_procedure_get", "craft_procedure_list",
   "craft_procedure_export_skill", "craft_procedure_gate", "craft_procedure_host_control", "craft_procedure_decision_evaluate",
+  "craft_procedure_graph_deviation_replan", "craft_learning_cycle_failure_revision",
   "craft_procedure_invocation_bind", "craft_procedure_invocation_dispatch", "craft_procedure_invocation_report", "craft_procedure_invocation_resume",
   "craft_procedure_invocation_transition", "craft_procedure_invocation_get", "craft_procedure_invocation_evaluate",
 ] as const;

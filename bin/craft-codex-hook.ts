@@ -5,12 +5,13 @@ import { presentStorageOwners } from "../core/infrastructure/owned-catalog.ts";
 import { craftPaths, sessionStorageScopeId } from "../core/infrastructure/paths.ts";
 import { SupervisorClient } from "../core/infrastructure/supervisor-client.ts";
 import { HookSignalSanitizer } from "../core/interfaces/codex-hook-signal-sanitizer.ts";
-import { isCodexHostTraceToolEvent } from "../core/interfaces/codex-host-trace-capture.ts";
+import { isHostTraceToolEvent } from "../core/interfaces/codex-host-trace-capture.ts";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { nativeAsyncVerificationResults, withClaudeCommandResult, withCodexCommandResult } from "../core/interfaces/codex-hook-command-result.ts";
 import { beginHookRuntimeDiagnostic, hookStorageFailureDetails } from "../core/interfaces/codex-hook-runtime-diagnostics.ts";
+import { createHookWatchdog, type HookWatchdogHost } from "../core/interfaces/hook-watchdog.ts";
 import { formatCodexHookOutput } from "../core/interfaces/codex-hook-output.ts";
 import { operationErrorCode } from 'craft-common-log/index';
 import { launchMemoryArchiveWorker, MEMORY_ARCHIVE_WORKER_FLAG } from "../core/interfaces/memory-archive-launcher.ts";
@@ -29,7 +30,7 @@ function member(argv: readonly string[]): CodexHookMember {
   throw new Error("--member must be context, knowledge, memory, or experience");
 }
 
-async function main(): Promise<void> {
+async function main(armWatchdog?: (event: string, host: HookWatchdogHost) => void, registerDiagnostic?: (recorder: ReturnType<typeof beginHookRuntimeDiagnostic>) => void): Promise<void> {
   const requestId = randomUUID();
   let raw = "";
   const inputReadStarted = performance.now();
@@ -48,6 +49,9 @@ async function main(): Promise<void> {
   const inputParseMs = performance.now() - inputParseStarted;
   const component = member(process.argv);
   const event = typeof input.hook_event_name === "string" ? input.hook_event_name : "";
+  const hookHost: HookWatchdogHost = input.session_host === "claude" ? "claude" : "codex";
+  // Now that the event and Host are known, apply the real Host budget.
+  armWatchdog?.(event, hookHost);
   const paths = craftPaths();
   const freshRoot = presentStorageOwners(paths.root).length === 0
     && !lstatSync(paths.databaseFile, { throwIfNoEntry: false })?.isFile()
@@ -59,13 +63,35 @@ async function main(): Promise<void> {
   }
   let diagnostic: ReturnType<typeof beginHookRuntimeDiagnostic> | undefined;
   try {
-    if (["SessionStart", "UserPromptSubmit", "PostToolUse", "Stop", "SessionEnd", "PreCompact"].includes(event))
+    if (["SessionStart", "UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Stop", "SessionEnd", "PreCompact"].includes(event))
       diagnostic = beginHookRuntimeDiagnostic({ data_root: paths.root, request_id: requestId, member: component,
         event: event as "SessionStart" | "UserPromptSubmit" | "PostToolUse" | "Stop" | "SessionEnd" | "PreCompact",
         ...(input.session_host === "codex" || input.session_host === "claude" ? { host: input.session_host } : {}),
-        ...(typeof input.session_id === "string" ? { session_id: input.session_id } : {}) });
+        ...(typeof input.session_id === "string" ? { session_id: input.session_id } : {}),
+        ...(typeof input.turn_id === "string" ? { turn_id: input.turn_id }
+          : typeof input.prompt_id === "string" ? { turn_id: input.prompt_id } : {}) });
   } catch { /* Diagnostics must never delay or prevent the Host Hook. */ }
+  // Let the outer watchdog finalize the same record if the Host budget expires.
+  if (diagnostic) registerDiagnostic?.(diagnostic);
   if (event === "SessionStart" && process.argv[1]) launchMemoryArchiveWorker(process.argv[1], paths.root);
+  // SessionEnd only needs to release the session-scoped Supervisor state. That
+  // is a bounded HTTP call, not a full store open, so it stays well inside the
+  // Host budget. If the Supervisor is down there is nothing to purge, and the
+  // cleanup worker covers it later; never block the Host on it.
+  if (event === "SessionEnd" && member(process.argv) === "context") {
+    let purgeUnavailable = false;
+    if (typeof input.session_id === "string" && input.session_id.trim()) {
+      const sessionKey = sessionStorageScopeId(input.session_host, input.session_id);
+      try {
+        await new SupervisorClient(paths).contextEnd({ session_key: sessionKey }, 2_000);
+      } catch { purgeUnavailable = true; }
+    }
+    process.stdout.write(`${JSON.stringify(purgeUnavailable ? { systemMessage: "Craft Context 内存服务不可用，会话临时数据将在服务停止或过期时释放。" } : {})}\n`);
+    diagnostic?.finish({ process_elapsed_ms: process.uptime() * 1_000, input_read_ms: inputReadMs,
+      input_parse_ms: inputParseMs, store_open_ms: 0, handler_ms: 0, outcome: purgeUnavailable ? "failed" : "completed",
+      ...(purgeUnavailable ? { error_code: "SUPERVISOR_UNAVAILABLE" } : {}) });
+    return;
+  }
   // SessionStart must ensure the durable worker before exiting, but it still
   // avoids opening SQLite and constructing the full service on this path.
   if (component === "context" && event === "SessionStart") {
@@ -98,7 +124,7 @@ async function main(): Promise<void> {
   // produce a learning signal. Classify these before opening SQLite so the
   // common no-op path pays only process startup and a content-free receipt.
   if (event === "PostToolUse" && !new HookSignalSanitizer().signal(input) && !new HookSignalSanitizer().gap(input)
-    && !isCodexHostTraceToolEvent(input)) {
+    && !isHostTraceToolEvent(input)) {
     process.stdout.write("{}\n");
     diagnostic?.finish({ process_elapsed_ms: process.uptime() * 1_000, input_read_ms: inputReadMs,
       input_parse_ms: inputParseMs, store_open_ms: 0, handler_ms: 0, outcome: "skipped" });
@@ -190,6 +216,8 @@ async function main(): Promise<void> {
       ...(errorType ? { error_type: errorType } : {}),
       ...storageDetails });
   }
+  // Host hooks are one-shot commands; the top-level completion closes the
+  // process so background handles cannot delay the Host response.
 }
 
 if (process.argv[2] === CONTEXT_SUPERVISOR_WORKER_FLAG) {
@@ -200,4 +228,32 @@ if (process.argv[2] === CONTEXT_SUPERVISOR_WORKER_FLAG) {
 } else if (process.argv[2] === MEMORY_ARCHIVE_WORKER_FLAG) {
   process.env.CRAFT_HOOK_MODE = "0";
   import("../core/interfaces/memory-archive-worker.ts").then(module => module.runMemoryArchiveWorker()).catch(() => { process.exitCode = 1; });
-} else main().catch(() => { process.stdout.write("{}\n"); process.exitCode = 0; });
+} else {
+  // Host budget guard: the manifest declares a per-event timeout and the Host
+  // kills the child at that deadline. The watchdog must fire *before* it, so a
+  // timeout still leaves a `finished` diagnostic instead of only `started`.
+  // An explicit CRAFT_HOOK_WATCHDOG_MS may shorten the budget but is clamped
+  // below the Host timeout; it can never disable the guard.
+  let diagnostic: ReturnType<typeof beginHookRuntimeDiagnostic> | undefined;
+  const watchdog = createHookWatchdog({
+    onTimeout: (budget) => {
+      if (process.env.CRAFT_HOOK_DEBUG) {
+        try {
+          const { appendFileSync, mkdirSync } = require("node:fs");
+          const dir = join(process.env.CRAFT_DATA_DIR ?? "", "logs");
+          mkdirSync(dir, { recursive: true, mode: 0o700 });
+          appendFileSync(join(dir, "hook-debug.log"), `${new Date().toISOString()} watchdog fired after ${budget}ms\n`, { encoding: "utf8" });
+        } catch { /* Diagnostics must never break the watchdog. */ }
+      }
+      try {
+        diagnostic?.finish({ process_elapsed_ms: process.uptime() * 1_000, outcome: "failed", error_code: "HOOK_WATCHDOG_TIMEOUT" });
+      } catch { /* A partially written diagnostic must not change the Host response. */ }
+      process.stdout.write("{}\n");
+      process.exit(0);
+    },
+  });
+  watchdog.armPreRead();
+  main((event, host) => watchdog.arm(event, host), recorder => { diagnostic = recorder; })
+    .then(() => { watchdog.cancel(); process.exit(0); })
+    .catch(() => { watchdog.cancel(); process.stdout.write("{}\n"); process.exit(0); });
+}

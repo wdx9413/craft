@@ -3,6 +3,21 @@ import { assertContentFree, projectGovernanceRecord } from "./self-evolution/gov
 
 export type InboxBucket = "candidate" | "current" | "diagnostic" | "revoked";
 
+/**
+ * The metadata needed to open a human-readable Markdown body, without the body
+ * itself. The filesystem path stays out of the projection; the view endpoint
+ * resolves the body from the governance record instead.
+ */
+export interface InboxContentRef {
+  readonly format: "markdown";
+  readonly kind: "knowledge" | "memory" | "experience";
+  readonly record_id: string;
+  readonly version: number;
+  readonly digest: string;
+  readonly title?: string;
+  readonly bytes?: number;
+}
+
 export interface InboxEntry {
   readonly id: string;
   readonly asset_kind: string;
@@ -19,6 +34,8 @@ export interface InboxEntry {
   readonly last_feedback_at: string | null;
   readonly last_verified_at: string | null;
   readonly why_reused: readonly string[];
+  readonly human_readable: boolean;
+  readonly content_ref: InboxContentRef | null;
 }
 
 export interface GovernanceInbox {
@@ -45,8 +62,28 @@ function inScope(record: GovernanceRecord, projectIds: ReadonlySet<string>, incl
   return (record.scope_envelope.project_ids ?? []).some(id => projectIds.has(id));
 }
 
+function inboxContentRef(value: unknown): InboxContentRef | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const ref = value as Record<string, unknown>;
+  if (ref.format !== "markdown") return null;
+  if (ref.kind !== "knowledge" && ref.kind !== "memory" && ref.kind !== "experience") return null;
+  if (typeof ref.record_id !== "string" || !ref.record_id.trim()) return null;
+  if (!Number.isSafeInteger(ref.version) || Number(ref.version) < 1) return null;
+  if (typeof ref.digest !== "string" || !ref.digest.trim()) return null;
+  return {
+    format: "markdown",
+    kind: ref.kind,
+    record_id: ref.record_id,
+    version: Number(ref.version),
+    digest: ref.digest,
+    ...(typeof ref.title === "string" ? { title: ref.title } : {}),
+    ...(Number.isSafeInteger(ref.bytes) && Number(ref.bytes) >= 0 ? { bytes: Number(ref.bytes) } : {}),
+  };
+}
+
 function entry(record: GovernanceRecord): InboxEntry {
   const projection = projectGovernanceRecord(record);
+  const contentRef = inboxContentRef((record as unknown as JsonObject).content_ref);
   return {
     id: record.id,
     asset_kind: record.asset_kind,
@@ -63,6 +100,8 @@ function entry(record: GovernanceRecord): InboxEntry {
     last_feedback_at: projection.last_feedback_at,
     last_verified_at: projection.last_verified_at,
     why_reused: projection.reason_labels,
+    human_readable: contentRef !== null,
+    content_ref: contentRef,
   };
 }
 

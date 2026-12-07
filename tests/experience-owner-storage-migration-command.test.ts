@@ -7,8 +7,8 @@ import test from "node:test";
 import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { once } from "node:events";
-import { CraftStore } from "../../craft-common/packages/craft-common-store-local/src/store.ts";
-import { craftPaths } from "../../craft-common/packages/craft-common-store-local/src/paths.ts";
+import { CraftStore } from "craft-common-store-local/store";
+import { craftPaths } from "craft-common-store-local/paths";
 import { stableDigest } from "craft-common-base/digest";
 import { initializeOwnedCatalog, ownedCatalogFile } from "../core/infrastructure/owned-catalog.ts";
 
@@ -25,8 +25,8 @@ test("Experience owner migration CLI previews Context aliases and moves legacy p
     const store = await new CraftStore({ ...paths, databaseDir: experienceDir, databaseFile: ownedCatalogFile(root, "experience") }).open({ ownerRecords: true, skipLegacyPartitionMigration: true });
     store.database.prepare("INSERT INTO records(kind,id,version,payload_json,created_at,updated_at) VALUES(?,?,?,?,?,?)").run("experience_replay_candidate", "legacy-candidate", 1, JSON.stringify({ project_scope_id: scopeId, status: "awaiting_evidence" }), "2026-01-01", "2026-01-01");
     store.close();
-    const script = join(process.cwd(), "scripts/experience-owner-storage-migration.ts"), loader = join(process.cwd(), "tests/helpers/notes-source-loader.mjs");
-    const run = (args: string[]) => spawnSync(process.execPath, ["--experimental-strip-types", "--import", loader, script, `--data-root=${root}`, ...args], { encoding: "utf8" });
+    const script = join(process.cwd(), "scripts/experience-owner-storage-migration.ts");
+    const run = (args: string[]) => spawnSync(process.execPath, ["--experimental-strip-types", script, `--data-root=${root}`, ...args], { encoding: "utf8" });
     for (const args of [["--unknown"], ["--apply"], ["--digest=sha256:invalid"], ["--apply", "--digest=sha256:invalid"]]) {
       assert.notEqual(run(args).status, 0);
     }
@@ -51,17 +51,17 @@ test("Experience owner migration CLI previews Context aliases and moves legacy p
     for (const [name, fragment] of [["experience", "/experience/publication.db"], ["snapshot-context", "craft-experience-owner-preflight-"]] as const) {
       const inject = join(root, `${name}-inject.mjs`);
       writeFileSync(inject, `import fs from "node:fs"; import {syncBuiltinESMExports} from "node:module"; const original=fs.lstatSync; let count=0; fs.lstatSync=function(path,...rest){const result=original.call(this,path,...rest); if(String(path).includes(${JSON.stringify(fragment)}) && String(path).endsWith("publication.db") && ++count===2) return Object.assign(result,{ino:Number(result.ino)+1}); return result}; syncBuiltinESMExports();`);
-      const failed = spawnSync(process.execPath, ["--experimental-strip-types", "--import", loader, "--import", inject, script, `--data-root=${root}`], { encoding: "utf8" });
+      const failed = spawnSync(process.execPath, ["--experimental-strip-types", "--import", inject, script, `--data-root=${root}`], { encoding: "utf8" });
       assert.notEqual(failed.status, 0); assert.match(failed.stderr, /database changed during open/u);
     }
     const statInject = join(root, "record-stat-inject.mjs");
     writeFileSync(statInject, 'import fs from "node:fs"; import {syncBuiltinESMExports} from "node:module"; const original=fs.fstatSync; fs.fstatSync=function(...args){const result=original.apply(this,args);return Object.assign(result,{ino:Number(result.ino)+1})}; syncBuiltinESMExports();');
-    const changedRecord = spawnSync(process.execPath, ["--experimental-strip-types", "--import", loader, "--import", statInject, script, `--data-root=${root}`], { encoding: "utf8" });
+    const changedRecord = spawnSync(process.execPath, ["--experimental-strip-types", "--import", statInject, script, `--data-root=${root}`], { encoding: "utf8" });
     assert.notEqual(changedRecord.status, 0); assert.match(changedRecord.stderr, /record changed during inspection/u);
     const shim = join(root, "fs-promises-shim.mjs"), inject = join(root, "copy-inject.mjs");
     writeFileSync(shim, 'export * from "node:fs/promises"; import {cp as copy,rm} from "node:fs/promises"; export async function cp(source,destination,options){await copy(source,destination,options);if(String(destination).endsWith("/records"))await rm(destination,{recursive:true,force:true})}');
     writeFileSync(inject, `import {registerHooks} from "node:module"; registerHooks({resolve(specifier,context,next){if(specifier==="node:fs/promises" && context.parentURL?.endsWith("experience-owner-storage-migration.ts"))return {url:${JSON.stringify(pathToFileURL(shim).href)},shortCircuit:true};return next(specifier,context)}});`);
-    const missingCopy = spawnSync(process.execPath, ["--experimental-strip-types", "--import", loader, "--import", inject, script, `--data-root=${root}`], { encoding: "utf8" });
+    const missingCopy = spawnSync(process.execPath, ["--experimental-strip-types", "--import", inject, script, `--data-root=${root}`], { encoding: "utf8" });
     assert.notEqual(missingCopy.status, 0); assert.match(missingCopy.stderr, /snapshot changed during copying/u);
     const reopened = await new CraftStore({ ...paths, databaseDir: experienceDir, databaseFile: ownedCatalogFile(root, "experience") }).open({ ownerRecords: true, skipLegacyPartitionMigration: true });
     const aliases = await new CraftStore({ ...paths, databaseDir: contextDir, databaseFile: ownedCatalogFile(root, "context") }).open({ ownerRecords: true, skipLegacyPartitionMigration: true });
@@ -115,8 +115,8 @@ test("a competing owner writer cannot publish record files while the catalog is 
     const dbPath = ownedCatalogFile(root, "experience");
     const owner = await new CraftStore({ ...paths, databaseDir: directory, databaseFile: dbPath }).open({ ownerRecords: true, skipLegacyPartitionMigration: true });
     owner.create("experience_replay_candidate", "seed", { status: "pending" }); owner.close();
-    const pathsUrl = new URL("../../craft-common/packages/craft-common-store-local/src/paths.ts", import.meta.url).href;
-    const storeUrl = new URL("../../craft-common/packages/craft-common-store-local/src/store.ts", import.meta.url).href;
+    const pathsUrl = new URL("craft-common-store-local/paths", import.meta.url).href;
+    const storeUrl = new URL("craft-common-store-local/store", import.meta.url).href;
     const code = `const {CraftStore}=await import(${JSON.stringify(storeUrl)});const {craftPaths}=await import(${JSON.stringify(pathsUrl)});const root=process.argv[1], paths=craftPaths(root),store=await new CraftStore({...paths,databaseDir:root+"/experience",databaseFile:root+"/experience/publication.db"}).open({ownerRecords:true,skipLegacyPartitionMigration:true});console.log("READY");process.stdin.once("data",()=>{try{store.create("experience_replay_candidate","new-record",{status:"pending"});console.log("WRITTEN")}catch{console.log("BLOCKED")}finally{store.close()}});`;
     const child = spawn(process.execPath, ["--experimental-strip-types", "--input-type=module", "-e", code, root], { stdio: ["pipe", "pipe", "pipe"] });
     let output = "";

@@ -1,5 +1,7 @@
 # craft-context 距理想态自进化完整链路的差距（2026-11-30）
 
+> 历史快照，保留当时的证据边界。部分“主要差距”已被后续代码解决（Ontology activation pointer、场景持久化、BM25/vector/RRF、Procedure Skill 导出、本地人读目录）。当前状态以 [Craft Context 自进化当前状态与文档对账](../product/craft-context-self-evolution-status.zh-CN.md) 为准。
+
 ## 结论
 
 `craft-context` 已具备“可追溯上下文 + 受治理候选 + 外部验证入口 + 复用 receipt”的主链骨架；距离 Codex 插件上的理想态，主要不是再补几个工具，而是补齐三件事：

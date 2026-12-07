@@ -20,7 +20,7 @@
  * `craft_memory_usage_record`, `craft_memory_capture_propose`, `craft_memory_promotion_preview`)
  * are still in the `craft-service.ts` facade and are therefore still **not** claimed by the
  * memory capability; that is a kernel extraction away, and it is named in
- * `capability/craft-memory/capability.ts` at the place a reader would look.
+ * `craft-memory/capability.ts` in the craft-capability repository at the place a reader would look.
  */
 import type { CraftCapability } from "./capability-protocol.ts";
 import { knowledgeCapability } from '@craft/capability-knowledge/capability';

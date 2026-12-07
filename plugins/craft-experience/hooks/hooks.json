@@ -1,47 +1,79 @@
 {
   "description": "Record content-free verified local coding observations for Craft Experience.",
   "hooks": {
-    "SessionStart": [{
-      "hooks": [{
-        "type": "command",
-        "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/plugin/craft-codex-hook.cjs\" --member experience --host claude",
-        "timeout": 3,
-        "statusMessage": "Checking Craft Experience lifecycle"
-      }]
-    }],
-    "UserPromptSubmit": [{
-      "hooks": [{
-        "type": "command",
-        "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/plugin/craft-codex-hook.cjs\" --member experience --host claude",
-        "timeout": 3,
-        "statusMessage": "Loading scoped Craft Experience"
-      }]
-    }],
-    "PostToolUse": [{
-      "matcher": "Bash|^apply_patch$|Edit|Write",
-      "hooks": [{
-        "type": "command",
-        "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/plugin/craft-codex-hook.cjs\" --member experience --host claude",
-        "timeout": 3,
-        "statusMessage": "Recording verified Craft Experience signals"
-      }]
-    }],
-    "PostToolUseFailure": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/plugin/craft-codex-hook.cjs\" --member experience --host claude", "timeout": 3, "statusMessage": "Recording verified Craft Experience signals"}]}],
-    "Stop": [{
-      "hooks": [{
-        "type": "command",
-        "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/plugin/craft-codex-hook.cjs\" --member experience --host claude",
-        "timeout": 10,
-        "statusMessage": "Finalizing verified Craft Experience"
-      }]
-    }],
-    "SessionEnd": [{
-      "hooks": [{
-        "type": "command",
-        "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/plugin/craft-codex-hook.cjs\" --member experience --host claude",
-        "timeout": 3,
-        "statusMessage": "Closing Craft Experience session"
-      }]
-    }]
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/craft-node.sh\" \"${CLAUDE_PLUGIN_ROOT}/dist/plugin/craft-codex-hook.cjs\" --member experience --host claude",
+            "timeout": 10,
+            "statusMessage": "Checking Craft Experience lifecycle"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/craft-node.sh\" \"${CLAUDE_PLUGIN_ROOT}/dist/plugin/craft-codex-hook.cjs\" --member experience --host claude",
+            "timeout": 20,
+            "statusMessage": "Loading scoped Craft Experience"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|^apply_patch$|Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/craft-node.sh\" \"${CLAUDE_PLUGIN_ROOT}/dist/plugin/craft-codex-hook.cjs\" --member experience --host claude",
+            "timeout": 10,
+            "statusMessage": "Recording verified Craft Experience signals"
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/craft-node.sh\" \"${CLAUDE_PLUGIN_ROOT}/dist/plugin/craft-codex-hook.cjs\" --member experience --host claude",
+            "timeout": 10,
+            "statusMessage": "Recording verified Craft Experience signals"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/craft-node.sh\" \"${CLAUDE_PLUGIN_ROOT}/dist/plugin/craft-codex-hook.cjs\" --member experience --host claude",
+            "timeout": 10,
+            "statusMessage": "Finalizing verified Craft Experience"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/craft-node.sh\" \"${CLAUDE_PLUGIN_ROOT}/dist/plugin/craft-codex-hook.cjs\" --member experience --host claude",
+            "timeout": 10,
+            "statusMessage": "Closing Craft Experience session"
+          }
+        ]
+      }
+    ]
   }
 }

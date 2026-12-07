@@ -38,7 +38,7 @@ async function fixture() {
 }
 
 async function legacyGlobalScript(store: CraftStore, path: string, title: string, appliesWhen: string) {
-  const { captureScriptReference } = await import("../../craft-capability/capability/craft-experience/script-reference.ts");
+  const { captureScriptReference } = await import("@craft/capability-experience/script-reference");
   const scriptRef = captureScriptReference(store, "global:global", path);
   const id = `legacy-${title}`;
   const contentRef = store.contentStore.writeSync({ kind: "experience", record_id: id, version: 1, scope: "global:global", status: "candidate",
@@ -115,8 +115,8 @@ test("Runbook script is recalled in project scope and marked changed", async () 
   try {
     const path = join(f.root, "p", "check.sh");
     writeFileSync(path, "echo first");
-    const { ProcedureStore: SourceProcedureStore } = await import("../../craft-capability/capability/craft-experience/procedure-projection.ts");
-    const { ExperienceContribution: SourceContribution } = await import("../../craft-capability/capability/craft-experience/contribution.ts");
+    const { ProcedureStore: SourceProcedureStore } = await import("@craft/capability-experience/procedure-projection");
+    const { ExperienceContribution: SourceContribution } = await import("@craft/capability-experience/contribution");
     const saved = new SourceProcedureStore(f.store).runbookCapture({ observation_id: "obs-p", decision: "capture", ...runbook, script_path: path });
     const original = f.store.get("workflow_evolution_observation", "obs-other");
     const { scenario_signature: _signature, ...withoutSignature } = original;
@@ -140,8 +140,8 @@ test("caller-declared global script stays advisory and detects changes", async (
   try {
     const globalScripts = join(f.root, "experience", "scripts"); mkdirSync(globalScripts, { recursive: true });
     const path = join(globalScripts, "global.sh"); writeFileSync(path, "echo global");
-    const { ProcedureStore: SourceProcedureStore } = await import("../../craft-capability/capability/craft-experience/procedure-projection.ts");
-    const { ExperienceContribution: SourceContribution } = await import("../../craft-capability/capability/craft-experience/contribution.ts");
+    const { ProcedureStore: SourceProcedureStore } = await import("@craft/capability-experience/procedure-projection");
+    const { ExperienceContribution: SourceContribution } = await import("@craft/capability-experience/contribution");
     const procedures = new SourceProcedureStore(f.store);
     assert.throws(() => procedures.runbookCapture({ decision: "capture_global_script", ...runbook, script_path: path }), /Explicit global scope/u);
     const legacy = procedures.runbookCapture({ decision: "capture_global_script", scope: "global:global", ...runbook, script_path: path }).procedure as Record<string, unknown>;
@@ -178,8 +178,8 @@ test("caller-declared global script stays advisory and detects changes", async (
 test("document candidates preserve exact source and detect stale revisions", async () => {
   const f = await fixture();
   try {
-    const { ProcedureStore: SourceProcedureStore } = await import("../../craft-capability/capability/craft-experience/procedure-projection.ts");
-    const { ExperienceContribution: SourceContribution } = await import("../../craft-capability/capability/craft-experience/contribution.ts");
+    const { ProcedureStore: SourceProcedureStore } = await import("@craft/capability-experience/procedure-projection");
+    const { ExperienceContribution: SourceContribution } = await import("@craft/capability-experience/contribution");
     const procedures = new SourceProcedureStore(f.store);
     const contribution = new SourceContribution(f.store);
     for (const item of [
@@ -203,7 +203,7 @@ test("document candidates preserve exact source and detect stale revisions", asy
 test("unverified Host work creates a scoped advisory candidate or an idempotent no-learning decision", async () => {
   const f = await fixture();
   try {
-    const { ProcedureStore: SourceProcedureStore } = await import("../../craft-capability/capability/craft-experience/procedure-projection.ts");
+    const { ProcedureStore: SourceProcedureStore } = await import("@craft/capability-experience/procedure-projection");
     const procedures = new SourceProcedureStore(f.store);
     const source = { scope: "project:p", host: "codex", session_id: "session-u", turn_id: "turn-u", context_receipt_id: "receipt-u" };
     f.store.create("context_resolution_receipt", "receipt-u", { scope: { kind: "project", id: "project:p" }, execution_context: true, host_turn: { host: "codex", session_id: "session-u", turn_id: "turn-u" } });
@@ -236,7 +236,7 @@ test("unverified Host work creates a scoped advisory candidate or an idempotent 
     assert.throws(() => procedures.runbookCapture({ ...source, decision: "no_new_learning_unverified", reason: "no_reusable_learning" }), /candidate already exists/u);
     const read = procedures.get({ procedure_id: String(procedure.id) });
     assert.equal((read.runbook as Record<string, unknown>).executable, false);
-    const { ExperienceContribution: SourceContribution } = await import("../../craft-capability/capability/craft-experience/contribution.ts");
+    const { ExperienceContribution: SourceContribution } = await import("@craft/capability-experience/contribution");
     const recalled = await new SourceContribution(f.store).contribute({ query: "browser inherits page", scope_kind: "project", scope_id: "p", max_items: 5, max_chars: 10_000 });
     assert.equal(recalled.items[0]?.source_status, undefined);
     assert.equal((recalled.items[0]?.source_ref as Record<string, unknown>).kind, "caller_declared_host_turn");
@@ -253,8 +253,8 @@ test("unverified Host work creates a scoped advisory candidate or an idempotent 
 test("Runbook recall stays available when the scan has more than one hundred candidates", async () => {
   const f = await fixture();
   try {
-    const { ProcedureStore: SourceProcedureStore } = await import("../../craft-capability/capability/craft-experience/procedure-projection.ts");
-    const { ExperienceContribution: SourceContribution } = await import("../../craft-capability/capability/craft-experience/contribution.ts");
+    const { ProcedureStore: SourceProcedureStore } = await import("@craft/capability-experience/procedure-projection");
+    const { ExperienceContribution: SourceContribution } = await import("@craft/capability-experience/contribution");
     const path = join(f.root, "p", "guide.md"); writeFileSync(path, "source excerpt");
     const procedures = new SourceProcedureStore(f.store);
     for (let i = 0; i < 101; i++) procedures.runbookCapture({ decision: "capture_document", scope: "project:p", source_path: path, source_excerpt: "source excerpt", ...runbook, title: `Browser task ${i}` });
@@ -276,11 +276,11 @@ test("Context MCP recalls same-project coding Runbooks and explicitly included g
       source_session_id: "mcp-session", task_id: "mcp-task", turn_id: "mcp-turn", content_stored: false, context_receipt_id: "mcp-receipt" } });
     f.store.create("workflow_evolution_observation", "mcp-observation", { lifecycle: "accepted", outcome: "passed", source: { kind: "host:codex", id: "mcp-task", session_id: "mcp-session", scope },
       evidence_ids: ["mcp-evidence"], scenario_signature: { domain: "coding" } });
-    const { ProcedureStore: SourceProcedureStore } = await import("../../craft-capability/capability/craft-experience/procedure-projection.ts");
+    const { ProcedureStore: SourceProcedureStore } = await import("@craft/capability-experience/procedure-projection");
     const procedures = new SourceProcedureStore(f.store);
     const short = { title: "projectbrowser", applies_when: "projectbrowser", exclude_when: "none", pitfall: "issue", cause: "cause", correct_method: "check", synthetic_example: "example", done_criteria: "done", failure_handling: "stop" };
     const candidate = procedures.runbookCapture({ observation_id: "mcp-observation", decision: "capture", ...short }).procedure as Record<string, unknown>;
-    const { ExperienceContribution: SourceContribution } = await import("../../craft-capability/capability/craft-experience/contribution.ts");
+    const { ExperienceContribution: SourceContribution } = await import("@craft/capability-experience/contribution");
     const contribution = new SourceContribution(f.store);
     const scopedQuery = { query: "projectbrowser", scope_kind: "project" as const, scope_id: scope, max_items: 5, max_chars: 20_000 };
     assert((await contribution.contribute({ ...scopedQuery, domain: "coding" })).items.some(item => item.procedure_id === candidate.id));

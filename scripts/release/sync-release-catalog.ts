@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { allReleaseProducts, externalDistributionContract, releaseManifest, releaseProductVersion } from "../../core/release-catalog.ts";
+import { allReleaseProducts, externalDistributionContract, INDEPENDENT_MCP_PRODUCTS, releaseManifest, releaseProductVersion } from "../../core/release-catalog.ts";
 import { CRAFT_RELEASE_VERSION } from "../../core/version.ts";
 
 const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -26,10 +26,12 @@ for (const path of ["marketplace.json", ".agents/plugins/marketplace.json"]) {
 await writeJson(join(root, "distribution-contract.json"), externalDistributionContract());
 const claudePath = join(root, ".claude-plugin", "marketplace.json");
 const claude = JSON.parse(await readFile(claudePath, "utf8"));
-await writeJson(claudePath, { ...claude, version: CRAFT_RELEASE_VERSION, plugins: allReleaseProducts().map(product => ({ name: product.name, source: product.name === "craft" ? "./" : `./plugins/${product.name}`, description: product.surface === "standalone-hooks" ? `${product.name} independent local redaction hooks` : `${product.name} Skill and MCP` })) });
+await writeJson(claudePath, { ...claude, version: CRAFT_RELEASE_VERSION, plugins: allReleaseProducts().map(product => ({ name: product.name, source: product.name === "craft" ? "./" : `./plugins/${product.name}`, description: product.surface === "standalone-hooks" ? `${product.name} independent local redaction hooks` : product.surface === "standalone-mcp" ? `${product.name} read-only host token usage report` : `${product.name} Skill and MCP` })) });
 
 for (const product of selected) {
-  for (const relative of [".codex-plugin/plugin.json", ...(product.name === "craft" ? [] : [".claude-plugin/plugin.json"])]) {
+  const independentMcp = INDEPENDENT_MCP_PRODUCTS.some((item) => item.name === product.name);
+  const manifests = [".codex-plugin/plugin.json", ...(product.name === "craft" ? [] : [".claude-plugin/plugin.json"]), ...(independentMcp ? ["plugin.json"] : [])];
+  for (const relative of manifests) {
     const path = join(root, "plugins", product.name, relative);
     const existing = await readFile(path, "utf8").then(value => JSON.parse(value) as Record<string, unknown>).catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; return {}; });
     await writeJson(path, { ...existing, name: product.name, version: releaseProductVersion(product) });

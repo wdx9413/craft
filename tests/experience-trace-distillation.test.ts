@@ -119,6 +119,65 @@ async function fixture() {
   };
 }
 
+test("a Claude Host Trace distills into an Experience candidate through the same public tool", async () => {
+  const f = await fixture();
+  try {
+    // The binding is minted by the Hook from the presenting Host, so the same
+    // public tool path must work when the Host is Claude.
+    const output = await f.hook.handle("context", { cwd: f.projectRoot, session_id: "claude-session", prompt_id: "claude-turn",
+      session_host: "claude", hook_event_name: "UserPromptSubmit", prompt: "Summarize the observed recovery method" });
+    const binding = JSON.parse(String(output.additionalContext)) as { project_binding: string; scope: JsonObject };
+    f.setScope(String(binding.scope.id));
+    f.service.traceStart({ trace_id: "claude-trace", task_id: "claude-task", host: "claude",
+      project_scope: binding.scope, session_id: "claude-session", turn_id: "claude-turn" });
+    f.service.traceAppend({ trace_id: "claude-trace", event_id: "claude-event", event_kind: "host.tool.completed",
+      actor: "host", source: "claude", trust: "observed", operation_id: "claude_tool_bash", status: "failed",
+      action_contract: { kind: "host_tool_operation", tool_category: "script", action: "execute" },
+      data: {}, summary: "Claude script operation observed" });
+
+    const sourcesResponse = await f.call("craft_experience_trace_distill", { project_binding: binding.project_binding });
+    assert.equal(sourcesResponse.isError, false, JSON.stringify(sourcesResponse));
+    const result = sourcesResponse.structuredContent as JsonObject;
+    assert.equal(result.status, "sources_ready");
+    const source = (result.sources as JsonObject[])[0]!;
+    assert.equal(source.host, "claude");
+    assert.equal(source.task_id, "claude-task");
+    assert.equal((source.trace_ref as JsonObject).id, "claude-trace");
+    const event = (source.event_refs as JsonObject[])[0]!;
+    assert.equal(event.operation_id, "claude_tool_bash");
+
+    const claudeCandidate = candidate(String(event.id));
+    // The host_observed section must exactly report the selected Claude event.
+    claudeCandidate.applies_when.text = "Observed Host Trace fields: event_kind=host.tool.completed; operation_id=claude_tool_bash; status=failed; sequence=1.";
+    const capturedResponse = await f.call("craft_experience_trace_distill", {
+      project_binding: binding.project_binding, candidate: claudeCandidate,
+    });
+    assert.equal(capturedResponse.isError, false, JSON.stringify(capturedResponse));
+    assert.equal((capturedResponse.structuredContent as JsonObject).status, "captured");
+    assert.equal(f.store.count("experience_procedure"), 1);
+  } finally { await f.close(); }
+});
+
+test("a Codex-prefixed event on a Claude trace is not accepted as Claude evidence", async () => {
+  const f = await fixture();
+  try {
+    const output = await f.hook.handle("context", { cwd: f.projectRoot, session_id: "claude-mixed", prompt_id: "claude-mixed-turn",
+      session_host: "claude", hook_event_name: "UserPromptSubmit", prompt: "Summarize the observed recovery method" });
+    const binding = JSON.parse(String(output.additionalContext)) as { project_binding: string; scope: JsonObject };
+    f.setScope(String(binding.scope.id));
+    f.service.traceStart({ trace_id: "claude-mixed-trace", task_id: "claude-mixed-task", host: "claude",
+      project_scope: binding.scope, session_id: "claude-mixed", turn_id: "claude-mixed-turn" });
+    f.service.traceAppend({ trace_id: "claude-mixed-trace", event_id: "mixed-event", event_kind: "host.tool.completed",
+      actor: "host", source: "claude", trust: "observed", operation_id: "codex_tool_bash", status: "failed",
+      action_contract: { kind: "host_tool_operation", tool_category: "script", action: "execute" },
+      data: {}, summary: "Mismatched prefix fixture" });
+    const response = await f.call("craft_experience_trace_distill", { project_binding: binding.project_binding });
+    assert.equal(response.isError, false);
+    assert.equal((response.structuredContent as JsonObject).status, "source_unavailable");
+    assert.equal((response.structuredContent as JsonObject).reason_code, "no_supported_host_events");
+  } finally { await f.close(); }
+});
+
 test("the public Experience tool resolves only the current project Trace and returns the existing durable evaluation work item", async () => {
   const f = await fixture();
   try {
@@ -584,7 +643,7 @@ test("project file edits are supported and explicit Trace references enforce ide
     const currentArgs = { host: "codex", session_id: "session-current", turn_id: "turn-current",
       scope: binding.scope, project_root: f.projectRoot };
     assert.throws(() => service.experienceTraceDistill({ ...currentArgs, session_id: "bad session id" }), /session_id is invalid/u);
-    assert.throws(() => service.experienceTraceDistill({ ...currentArgs, host: "unknown" }), /Codex Hook traces only/u);
+    assert.throws(() => service.experienceTraceDistill({ ...currentArgs, host: "unknown" }), /supported Host/u);
     assert.throws(() => service.experienceTraceDistill({ host: "codex", session_id: "s", turn_id: "t" }), /active Host project binding/u);
     assert.throws(() => service.experienceTraceDistill({ ...currentArgs, project_root: undefined }), /active Host project binding/u);
     assert.throws(() => service.experienceTraceDistill({ ...currentArgs, scope: { kind: "project", id: "project:other" } }),

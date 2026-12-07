@@ -1,6 +1,41 @@
 {
   "hooks": {
-    "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "node --disable-warning=ExperimentalWarning \"${CLAUDE_PLUGIN_ROOT}/dist/hook.mjs\" claude PreToolUse", "timeout": 10}]}],
-    "PostToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "node --disable-warning=ExperimentalWarning \"${CLAUDE_PLUGIN_ROOT}/dist/hook.mjs\" claude PostToolUse", "timeout": 10}]}]
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/craft-node.sh\" \"${CLAUDE_PLUGIN_ROOT}/dist/hook.mjs\" claude PreToolUse",
+            "timeout": 10,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/craft-node.sh\" \"${CLAUDE_PLUGIN_ROOT}/dist/hook.mjs\" claude PostToolUse",
+            "timeout": 10,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/craft-node.sh\" \"${CLAUDE_PLUGIN_ROOT}/dist/hook.mjs\" claude SessionEnd",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
   }
 }

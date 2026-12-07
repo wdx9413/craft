@@ -1,0 +1,207 @@
+{
+  "capability-io-leak|@craft/capability-datasec|craft-capability/craft-datasec/vault.ts": {
+    "count": 1,
+    "reason": "TokenVault opens its own encrypted SQLite mapping file. It is not CraftStore's database, but the audit cannot tell them apart yet. Resolve by naming the vault file through a port, or by teaching the rule to ignore a declared vault path; do not suppress it silently.",
+    "files": [
+      "craft-capability/craft-datasec/vault.ts"
+    ]
+  },
+  "capability-io-leak|@craft/capability-memory|craft-capability/craft-memory/memory-capture.ts": {
+    "count": 1,
+    "reason": "Raw paging SQL over `records` for the project-promotion cursor (rowid watermark). Needs a named port method such as listMemoryCandidatesPage before the capability can stop seeing the database handle.",
+    "files": [
+      "craft-capability/craft-memory/memory-capture.ts"
+    ]
+  },
+  "capability-io-leak|@craft/capability-memory|craft-capability/craft-memory/memory-governance.ts": {
+    "count": 1,
+    "reason": "Aggregate MAX(created_at) query for the latest memory confirmation. Same fix as memory-capture: one named port method, not a generic query escape hatch.",
+    "files": [
+      "craft-capability/craft-memory/memory-governance.ts"
+    ]
+  },
+  "capability-reaches-store-adapter|@craft/capability-codebase|craft-common-store-local": {
+    "count": 26,
+    "reason": "Step 4 of docs/architecture/dependency-design.md. 6 of 31 imports are runtime; the rest are type-only and can move behind a re-export once craft-common-store exists. Must not grow.",
+    "files": [
+      "craft-capability/craft-codebase/basic-analysis.ts",
+      "craft-capability/craft-codebase/capability.ts",
+      "craft-capability/craft-codebase/codebase-index.ts",
+      "craft-capability/craft-codebase/context-search.ts",
+      "craft-capability/craft-codebase/control-flow.ts",
+      "craft-capability/craft-codebase/data-flow.ts",
+      "craft-capability/craft-codebase/definition-query.ts",
+      "craft-capability/craft-codebase/java-analysis.ts",
+      "craft-capability/craft-codebase/java-incremental.ts",
+      "craft-capability/craft-codebase/lsp-adapter.ts",
+      "craft-capability/craft-codebase/lsp-config.ts",
+      "craft-capability/craft-codebase/lsp-diagnostics-query.ts",
+      "craft-capability/craft-codebase/lsp-relations.ts",
+      "craft-capability/craft-codebase/lsp-stdio-client.ts",
+      "craft-capability/craft-codebase/lsp-worker.ts",
+      "craft-capability/craft-codebase/multi-language-analysis.ts",
+      "craft-capability/craft-codebase/project-analysis-cache.ts",
+      "craft-capability/craft-codebase/project-graph-store.ts",
+      "craft-capability/craft-codebase/python-analysis.ts",
+      "craft-capability/craft-codebase/python-fallback.ts",
+      "craft-capability/craft-codebase/python-incremental.ts",
+      "craft-capability/craft-codebase/repository-onboarding.ts",
+      "craft-capability/craft-codebase/shell-analysis.ts",
+      "craft-capability/craft-codebase/typescript-analysis.ts",
+      "craft-capability/craft-codebase/typescript-incremental.ts",
+      "craft-capability/craft-codebase/usage-signals.ts"
+    ]
+  },
+  "capability-reaches-store-adapter|@craft/capability-context|craft-common-store-local": {
+    "count": 11,
+    "reason": "Type-only across all 11 files, so this is the cheapest package to migrate. Step 4, but it may land early because no runtime edge changes.",
+    "files": [
+      "craft-capability/craft-context/capability.ts",
+      "craft-capability/craft-context/coding-adapter.ts",
+      "craft-capability/craft-context/creation-adapter.ts",
+      "craft-capability/craft-context/evolution-project-scope.ts",
+      "craft-capability/craft-context/learning-cycle-bridge.ts",
+      "craft-capability/craft-context/office-adapter.ts",
+      "craft-capability/craft-context/permission-boundary.ts",
+      "craft-capability/craft-context/program-memory-governance.ts",
+      "craft-capability/craft-context/runbook-candidate.ts",
+      "craft-capability/craft-context/self-evolution.ts",
+      "craft-capability/craft-context/travel-adapter.ts"
+    ]
+  },
+  "capability-reaches-store-adapter|@craft/capability-experience|craft-common-store-local": {
+    "count": 31,
+    "reason": "Largest surface (31 files, 5 runtime). Also holds the duplicate contextFeedbackWeights copy that step 5 deletes. Migrate last.",
+    "files": [
+      "craft-capability/craft-experience/capability.ts",
+      "craft-capability/craft-experience/context-feedback-weight.ts",
+      "craft-capability/craft-experience/contribution.ts",
+      "craft-capability/craft-experience/evaluation-model-profile.ts",
+      "craft-capability/craft-experience/experience-deduplication.ts",
+      "craft-capability/craft-experience/experience-ledger.ts",
+      "craft-capability/craft-experience/experience-project-fence.ts",
+      "craft-capability/craft-experience/gate-signals.ts",
+      "craft-capability/craft-experience/global-insight.ts",
+      "craft-capability/craft-experience/graph-assets.ts",
+      "craft-capability/craft-experience/graph-matching.ts",
+      "craft-capability/craft-experience/graph-version-manifest.ts",
+      "craft-capability/craft-experience/insight-conflict.ts",
+      "craft-capability/craft-experience/learning-evaluation.ts",
+      "craft-capability/craft-experience/learning-work-item.ts",
+      "craft-capability/craft-experience/procedure-automation.ts",
+      "craft-capability/craft-experience/procedure-composition.ts",
+      "craft-capability/craft-experience/procedure-configuration.ts",
+      "craft-capability/craft-experience/procedure-definition.ts",
+      "craft-capability/craft-experience/procedure-evaluation-binding.ts",
+      "craft-capability/craft-experience/procedure-graph.ts",
+      "craft-capability/craft-experience/procedure-projection.ts",
+      "craft-capability/craft-experience/procedure-release.ts",
+      "craft-capability/craft-experience/procedure-templates.ts",
+      "craft-capability/craft-experience/project-experience-directory.ts",
+      "craft-capability/craft-experience/project-knowledge-content.ts",
+      "craft-capability/craft-experience/scenario-catalog.ts",
+      "craft-capability/craft-experience/scenario-evaluation.ts",
+      "craft-capability/craft-experience/script-reference.ts",
+      "craft-capability/craft-experience/trace-distillation.ts",
+      "craft-capability/craft-experience/workflow-evolution.ts"
+    ]
+  },
+  "capability-reaches-store-adapter|@craft/capability-knowledge|craft-common-store-local": {
+    "count": 23,
+    "reason": "12 of 28 imports are runtime, the highest runtime ratio, because knowledge writes claim/source records directly. Needs the RecordWriter port role first.",
+    "files": [
+      "craft-capability/craft-knowledge/capability.ts",
+      "craft-capability/craft-knowledge/claim-access.ts",
+      "craft-capability/craft-knowledge/claim-governance.ts",
+      "craft-capability/craft-knowledge/contribution.ts",
+      "craft-capability/craft-knowledge/knowledge-auto-review.ts",
+      "craft-capability/craft-knowledge/knowledge-bound-launch.ts",
+      "craft-capability/craft-knowledge/knowledge-evaluation-provenance.ts",
+      "craft-capability/craft-knowledge/knowledge-lineage-impact.ts",
+      "craft-capability/craft-knowledge/knowledge-relation.ts",
+      "craft-capability/craft-knowledge/knowledge-source-registry.ts",
+      "craft-capability/craft-knowledge/knowledge-task-effect-proof.ts",
+      "craft-capability/craft-knowledge/knowledge-workbench.ts",
+      "craft-capability/craft-knowledge/local-candidate-import.ts",
+      "craft-capability/craft-knowledge/organization-source-trust.ts",
+      "craft-capability/craft-knowledge/project-brain.ts",
+      "craft-capability/craft-knowledge/project-knowledge-content.ts",
+      "craft-capability/craft-knowledge/project-knowledge.ts",
+      "craft-capability/craft-knowledge/project-write-fence.ts",
+      "craft-capability/craft-knowledge/scenario-catalog.ts",
+      "craft-capability/craft-knowledge/session-evidence-repair.ts",
+      "craft-capability/craft-knowledge/session-evidence.ts",
+      "craft-capability/craft-knowledge/source-lineage.ts",
+      "craft-capability/craft-knowledge/wiki-candidate-governance.ts"
+    ]
+  },
+  "capability-reaches-store-adapter|@craft/capability-memory|craft-common-store-local": {
+    "count": 13,
+    "reason": "18 distinct CraftStore methods (the widest API use) plus session-scope helpers. Migrate after the port roles are proven on notes/codebase/context.",
+    "files": [
+      "craft-capability/craft-memory/capability.ts",
+      "craft-capability/craft-memory/context-feedback-weight.ts",
+      "craft-capability/craft-memory/contribution.ts",
+      "craft-capability/craft-memory/memory-capture.ts",
+      "craft-capability/craft-memory/memory-consolidation.ts",
+      "craft-capability/craft-memory/memory-files.ts",
+      "craft-capability/craft-memory/memory-governance.ts",
+      "craft-capability/craft-memory/memory-ledger.ts",
+      "craft-capability/craft-memory/memory-legacy-field.ts",
+      "craft-capability/craft-memory/memory-project-fence.ts",
+      "craft-capability/craft-memory/memory-signals-kernel.ts",
+      "craft-capability/craft-memory/memory-signals.ts",
+      "craft-capability/craft-memory/source-lineage.ts"
+    ]
+  },
+  "capability-reaches-store-adapter|@craft/craft-notes|craft-common-store-local": {
+    "count": 2,
+    "reason": "Type-only, 2 files, 6 methods. This is the pilot package for step 4: smallest surface, so it proves the port shape with the least churn.",
+    "files": [
+      "craft-capability/craft-notes/craft-note-lifecycle.ts",
+      "craft-capability/craft-notes/craft-notes-location.ts"
+    ]
+  },
+  "common-imports-store-adapter|craft-common-base|craft-common-store-local": {
+    "count": 9,
+    "reason": "Step 1. All 9 files are type-only: JsonObject (9 occurrences) and ContextReadRef (1, in capability-protocol.ts). Both must move to the contracts package; moving only JsonObject does not remove the edge.",
+    "files": [
+      "craft-common/craft-common-base/src/capability-protocol.ts",
+      "craft-common/craft-common-base/src/context-assets.ts",
+      "craft-common/craft-common-base/src/digest.ts",
+      "craft-common/craft-common-base/src/embedding-retrieval.ts",
+      "craft-common/craft-common-base/src/memory-temporal-policy.ts",
+      "craft-common/craft-common-base/src/retrieval-contract.ts",
+      "craft-common/craft-common-base/src/scope-policy.ts",
+      "craft-common/craft-common-base/src/validation.ts",
+      "craft-common/craft-common-base/src/workflow.ts"
+    ]
+  },
+  "common-imports-store-adapter|craft-common-log|craft-common-store-local": {
+    "count": 4,
+    "reason": "Step 1, second half. cost-ledger.ts:3 is a value import of CraftStore under verbatimModuleSyntax, so dist/ keeps a runtime edge to the adapter. Change it to import type and take the port type from the contracts package.",
+    "files": [
+      "craft-common/craft-common-log/src/cost-ledger.ts",
+      "craft-common/craft-common-log/src/evaluation-contract.ts",
+      "craft-common/craft-common-log/src/operation.ts",
+      "craft-common/craft-common-log/src/store-sink.ts"
+    ]
+  },
+  "implicit-dependency|craft-common-store-local|@craft/craft-notes": {
+    "count": 1,
+    "reason": "tests/store-partitions.test.ts:575 and :598 dynamically import @craft/craft-notes without declaring it, which only resolves through a local junction. This is the cross-repo file dependency that must become a declared devDependency or move into craft-capability's own tests.",
+    "files": [
+      "craft-common/craft-common-store-local/tests/store-partitions.test.ts"
+    ]
+  },
+  "phantom-dependency|@craft/capability-context|@craft/capability-memory": {
+    "count": 1,
+    "reason": "Declared in craft-context/package.json, imported by zero source files. Step 5 deletes the declaration; until then it distorts publish order and version checks.",
+    "files": []
+  },
+  "phantom-dependency|craft-eval|craft-common-log": {
+    "count": 1,
+    "reason": "Declared in craft-eval/package.json, imported by zero source files. Likely left over from an earlier telemetry path. Delete in step 6 together with the craft-eval decoupling.",
+    "files": []
+  }
+}

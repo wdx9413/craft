@@ -33,7 +33,7 @@ export function writeComponentBuildInputs(root: string, componentRoot: string, c
     return { file, digest: sha(readFileSync(join(directory, file))), inputs };
   });
   const lock = join(root, "pnpm-lock.yaml");
-  const metadata = { schema: "craft.component-build-inputs.v1", component, version, runtime_version: component === "craft-datasec" ? null : CRAFT_RELEASE_VERSION,
+  const metadata = { schema: "craft.component-build-inputs.v1", component, version, runtime_version: component === "craft-datasec" || component === "craft-usage" ? null : CRAFT_RELEASE_VERSION,
     compiler: JSON.parse(readFileSync(join(root, "node_modules", "esbuild", "package.json"), "utf8")).version,
     lock_digest: sha(readFileSync(lock)), artifacts };
   writeFileSync(join(directory, "build-inputs.json"), JSON.stringify(metadata, null, 2) + "\n", { mode: 0o600 });

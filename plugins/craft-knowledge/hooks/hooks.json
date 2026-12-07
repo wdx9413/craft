@@ -1,37 +1,53 @@
 {
   "description": "Inject bounded reviewed Craft Knowledge for the current project only.",
   "hooks": {
-    "SessionStart": [{
-      "hooks": [{
-        "type": "command",
-        "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/plugin/craft-codex-hook.cjs\" --member knowledge --host claude",
-        "timeout": 3,
-        "statusMessage": "Checking Craft Knowledge lifecycle"
-      }]
-    }],
-    "UserPromptSubmit": [{
-      "hooks": [{
-        "type": "command",
-        "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/plugin/craft-codex-hook.cjs\" --member knowledge --host claude",
-        "timeout": 3,
-        "statusMessage": "Resolving scoped Craft Knowledge"
-      }]
-    }],
-    "Stop": [{
-      "hooks": [{
-        "type": "command",
-        "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/plugin/craft-codex-hook.cjs\" --member knowledge --host claude",
-        "timeout": 3,
-        "statusMessage": "Closing Craft Knowledge turn"
-      }]
-    }],
-    "SessionEnd": [{
-      "hooks": [{
-        "type": "command",
-        "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/plugin/craft-codex-hook.cjs\" --member knowledge --host claude",
-        "timeout": 3,
-        "statusMessage": "Closing Craft Knowledge session"
-      }]
-    }]
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/craft-node.sh\" \"${CLAUDE_PLUGIN_ROOT}/dist/plugin/craft-codex-hook.cjs\" --member knowledge --host claude",
+            "timeout": 10,
+            "statusMessage": "Checking Craft Knowledge lifecycle"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/craft-node.sh\" \"${CLAUDE_PLUGIN_ROOT}/dist/plugin/craft-codex-hook.cjs\" --member knowledge --host claude",
+            "timeout": 20,
+            "statusMessage": "Resolving scoped Craft Knowledge"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/craft-node.sh\" \"${CLAUDE_PLUGIN_ROOT}/dist/plugin/craft-codex-hook.cjs\" --member knowledge --host claude",
+            "timeout": 10,
+            "statusMessage": "Closing Craft Knowledge turn"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/craft-node.sh\" \"${CLAUDE_PLUGIN_ROOT}/dist/plugin/craft-codex-hook.cjs\" --member knowledge --host claude",
+            "timeout": 10,
+            "statusMessage": "Closing Craft Knowledge session"
+          }
+        ]
+      }
+    ]
   }
 }

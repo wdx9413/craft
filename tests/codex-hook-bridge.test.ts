@@ -226,6 +226,26 @@ test("UserPromptSubmit keeps automatic capture scoped when the Host omits its tu
   } finally { await dispose(f); }
 });
 
+test("UserPromptSubmit frozen floor blocks writes outside the runtime-owned root", async () => {
+  const f = await fixture();
+  try {
+    const originalPaths = f.service.store.paths;
+    const blockedPaths = { ...originalPaths, memoryContentDir: resolve(f.root, "..", "outside-memory"), knowledgeContentDir: resolve(f.root, "..", "outside-knowledge") };
+    Object.defineProperty(f.service.store, "paths", { value: blockedPaths, configurable: true });
+    const bridge = new CodexHookBridge(f.service);
+    await bridge.handle("context", {
+      cwd: f.root, session_id: "frozen-floor-block", turn_id: "frozen-floor-block-1",
+      hook_event_name: "UserPromptSubmit", prompt: "本项目约定：验证结果必须可复现。",
+    });
+    assert.equal(f.store.count("memory_candidate"), 0, "writes outside the frozen floor root are rejected");
+    assert.equal(f.store.count("knowledge_claim"), 0);
+  } finally {
+    const originalPaths = craftPaths(f.root);
+    Object.defineProperty(f.service.store, "paths", { value: originalPaths, configurable: true });
+    await dispose(f);
+  }
+});
+
 test("UserPromptSubmit applies value-gate decisions and tolerates non-Error capability failures", async () => {
   const f = await fixture();
   const supervisor = f.supervisor;

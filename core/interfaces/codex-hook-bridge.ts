@@ -1,6 +1,6 @@
 import { hookVerificationGap } from "../hook-verification-gap.ts";
 import { experienceInsightProjection } from "../experience-insight-projection.ts";
-import { carryVerifiedCodexCommandCompletion, NATIVE_ASYNC_COMPLETION } from "./codex-hook-command-result.ts";
+import { carryVerifiedClaudeCommandCompletion, carryVerifiedCodexCommandCompletion, NATIVE_ASYNC_COMPLETION } from "./codex-hook-command-result.ts";
 import { ComponentTraceKernel } from "../component-trace.ts";
 import { operationErrorCode } from 'craft-common-log/operation';
 import { randomUUID as hookRequestId } from "node:crypto";
@@ -14,7 +14,7 @@ import { contextAssetMatches, contextAssetRef } from 'craft-common-base/context-
  * scoped Context, bounded Memory capture, and content-free Experience signals.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync, appendFileSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { projectIdentityFromRoot } from "../scope-identity.ts";
 import type { CraftService } from "../application/craft-service.ts";
@@ -31,15 +31,17 @@ import { validateConcept, mapLegacyKind } from 'craft-common-ontology/validation
 import { evaluateEvolutionValue } from "../evolution-value-gate.ts";
 import { selfEvolutionLookupForContext } from "../self-evolution/tools.ts";
 import { bindUserMemoryAccess, configuredUserMemoryScope } from "../user-memory-scope.ts";
-import { extractUserStatedOperatingSteps } from '@craft/capability-context';
+import { extractUserStatedOperatingSteps, decideFrozenFloorWrite, routeValueGateDecision, type FrozenFloorRules } from '@craft/capability-context';
+import { resolveFrozenFloorForProject } from "../frozen-floor-policy.ts";
 import { CRAFT_RELEASE_VERSION } from "../version.ts";
 import { HookSignalSanitizer, nestedText, type HookSignal } from "./codex-hook-signal-sanitizer.ts";
 import { codexHookLearningStageDiagnostic } from "./codex-hook-learning-diagnostic.ts";
 import { queueHookMaintenance } from "./memory-archive-worker.ts";
 import { bindEvolutionProjectArgs, evolutionHostTurnSource, expireEvolutionProjectBinding, mintEvolutionProjectBinding, registeredLearningProjectScopes } from "../evolution-project-binding.ts";
 import { extractDurableStatements } from "../domains/durable-statements.ts";
-import { CodexHostTraceCapture, isCodexHostTraceToolEvent } from "./codex-host-trace-capture.ts";
+import { CodexHostTraceCapture, isHostTraceToolEvent } from "./codex-host-trace-capture.ts";
 import { createInteractionRecallReceipt, recallInteractionCandidates } from "../interaction-candidate-recall.ts";
+import { unfinishedWorkflowContext } from "../unfinished-workflow.ts";
 import { enqueueToolTraceRetry, hasPendingToolTraceRetry, processExactToolTraceRetry, processToolTraceRetryBatch, retireInactiveToolRetries, toolTraceRetryQueueStats } from "./codex-tool-trace-retry.ts";
 import { CodexExperienceProcedureUsageCapture } from "./codex-experience-procedure-usage.ts";
 export { extractDurableStatements } from "../domains/durable-statements.ts";
@@ -110,6 +112,18 @@ function digest(value: unknown): string {
 
 function text(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+/** File-based diagnostics because Hosts may hide Hook stderr. */
+function hookDebug(message: string): void {
+  if (!process.env.CRAFT_HOOK_DEBUG) return;
+  const root = process.env.CRAFT_DATA_DIR;
+  if (!root) return;
+  try {
+    const directory = join(root, "logs");
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    appendFileSync(join(directory, "hook-debug.log"), `${new Date().toISOString()} ${message}\n`, { encoding: "utf8", mode: 0o600 });
+  } catch { /* Diagnostics must never break the Hook. */ }
 }
 
 /** Caller-provided Host hint used for routing; it is not authenticated Host identity. */
@@ -490,6 +504,11 @@ export class CodexHookBridge {
     this.issueEvolutionBinding = issueEvolutionBinding;
   }
 
+  /** Runtime-owned frozen floor. Resolver rejects non-canonical or operator-invalid config. */
+  private frozenFloorForProject(scopeId: string): FrozenFloorRules {
+    return resolveFrozenFloorForProject(this.service.store.paths, scopeId);
+  }
+
   async handle(member: CodexHookMember, input: HookInput): Promise<JsonObject> {
     const rawEvent = text(input.hook_event_name);
     const event = rawEvent && ["SessionStart", "SessionEnd", "UserPromptSubmit", "PostToolUse", "Stop", "PreCompact"].includes(rawEvent) ? rawEvent : "unknown";
@@ -507,6 +526,7 @@ export class CodexHookBridge {
     const dispatchScope = () => {
       try { return resolveProjectScope(); }
       catch (error) {
+        hookDebug(`scope resolution failed: ${error instanceof Error ? error.message : String(error)}`);
         // Existing legacy maintenance may still need a worker, but an identity
         // failure must never create a new session archive record.
         if (event === "SessionEnd" && (member === "context" || member === "memory") && this.launchArchiveWorker) {
@@ -578,6 +598,8 @@ export class CodexHookBridge {
               } catch { /* Try the other existing Supervisor ownership record. */ }
             }
             try {
+              // Await so a failed Supervisor is observable to the Host as a
+              // system message; the CLI watchdog bounds the wait.
               await new SupervisorClient(this.service.store.paths, ownerId).contextEnd({ session_key: sessionKey });
             } catch {
               contextPurgeUnavailable = true;
@@ -631,6 +653,7 @@ export class CodexHookBridge {
     if (!turnId) return input;
     const correlated = { ...input, turn_id: turnId };
     carryVerifiedCodexCommandCompletion(input, correlated);
+    carryVerifiedClaudeCommandCompletion(input, correlated);
     return correlated;
   }
 
@@ -671,6 +694,11 @@ export class CodexHookBridge {
           const decision = evaluateEvolutionValue({ statement: item.statement, source_kind: "user-statement", explicit: true,
             scope: { scope_kind: "project", scope_id: scope.id, project_scope_id: scope.id } });
           if (decision.action !== "store_as_fact" && decision.action !== "store_as_preference") continue;
+          // The Memory ledger carries working facts, preferences and procedural
+          // notes, so a "fact" decision is a legitimate Memory write here. Only
+          // the frozen-floor write boundary gates it; the domain router's
+          // fact→knowledge default applies to the Knowledge branch below.
+          if (!decideFrozenFloorWrite(this.frozenFloorForProject(scope.id), this.service.store.paths.memoryContentDir).allowed) continue;
           const legacyKind = item.kind === "preference" ? "preference" : item.kind === "rule" ? "procedural" : "working";
           validateConcept(mapLegacyKind("memory", legacyKind), item.statement);
           const captured = memoryOwner.memoryCaptureObservedFact({ content: item.statement, kind: legacyKind,
@@ -691,6 +719,10 @@ export class CodexHookBridge {
           const decision = evaluateEvolutionValue({ statement: item.statement, source_kind: "user-statement", explicit: true,
             scope: { scope_kind: "project", scope_id: scope.id } });
           if (decision.action !== "store_as_fact") continue;
+          const routed = routeValueGateDecision({ decision, scenarioDomain: "knowledge",
+            writePath: this.service.store.paths.knowledgeContentDir,
+            frozen: this.frozenFloorForProject(scope.id) });
+          if (!routed.allowed || routed.domain !== "knowledge") continue;
           // A claim requires at least one Evidence record. The evidence only
           // attests "the user stated this rule", never that the rule is true.
           const evidenceId = `codex_hook_rule_${stableDigest({ statement: item.statement, session_id: sessionId ?? "" }).slice(-24)}`;
@@ -723,7 +755,10 @@ export class CodexHookBridge {
 
   private async prompt(member: CodexHookMember, input: HookInput, scope: HookProjectScope | null): Promise<JsonObject> {
     const prompt = text(input.prompt) ?? text(input.user_prompt);
-    if (!scope || !prompt) return {};
+    if (!scope || !prompt) {
+      if (process.env.CRAFT_HOOK_DEBUG) hookDebug(`prompt no-op scope=${Boolean(scope)} prompt=${Boolean(prompt)}`);
+      return {};
+    }
     const sessionId = text(input.session_id);
     const turnId = text(input.turn_id);
     const taskId = text(input.task_id);
@@ -865,11 +900,21 @@ export class CodexHookBridge {
           }) as unknown as JsonObject;
         } catch { selfEvolution = { entries: [], unavailable: true }; }
       }
+      // Surface an unfinished Procedure as an explicit resume hint. The state
+      // handle is the invocation id; the Host resumes by calling
+      // craft_procedure_invocation_resume. This is advisory and content-free.
+      let unfinishedWorkflow: JsonObject | null = null;
+      if (member === "context") {
+        try {
+          unfinishedWorkflow = unfinishedWorkflowContext(this.service.store.list("procedure_invocation", 100), scope.id, { limit: 2 });
+        } catch { unfinishedWorkflow = null; }
+      }
       let available: HookEmissionCandidate[] = candidateRefs ?? candidates.map(candidate => ({ candidate, ref: null }));
       available = available.map(entry => ({ ...entry, candidate: { ...entry.candidate, output: { ...entry.candidate.output } } }));
       const response = (selected: JsonObject[]) => JSON.stringify({ source: `craft-${member}`, scope, receipt_id: receipt?.id ?? null,
         ...(projectBinding ? { project_binding: projectBinding } : {}),
         ...(selfEvolution ? { self_evolution: selfEvolution } : {}),
+        ...(unfinishedWorkflow ? { unfinished_workflow: unfinishedWorkflow } : {}),
         ...(captureSummary ? { memory_capture: captureSummary } : {}),
         ...(modContextAdditions.length ? { mod_context_additions: modContextAdditions } : {}), selected });
       let selected = available.map(entry => entry.candidate.output);
@@ -905,7 +950,11 @@ export class CodexHookBridge {
       for (const component of members) this.service.activationProofRecord({ host: hookHost(input), component, event: "UserPromptSubmit", session_id: text(input.session_id) ?? "unknown",
         turn_id: text(input.turn_id), context_receipt_id: receipt?.id ?? undefined, memory_written: component === "memory" && memoryWritten, observation_written: false,
         plugin_release: CRAFT_RELEASE_VERSION, hook_trusted: true, mcp_reachable: true });
-      if (!selected.length && !captureSummary && !modContextAdditions.length && !projectBinding && !(selfEvolution && Array.isArray((selfEvolution as JsonObject).entries) && ((selfEvolution as JsonObject).entries as unknown[]).length)) return {};
+      if (!selected.length && !captureSummary && !modContextAdditions.length && !projectBinding && !unfinishedWorkflow
+        && !(selfEvolution && Array.isArray((selfEvolution as JsonObject).entries) && ((selfEvolution as JsonObject).entries as unknown[]).length)) {
+        hookDebug(`user-prompt empty member=${member} scope=${scope.id} selected=${selected.length} capture=${Boolean(captureSummary)} mods=${modContextAdditions.length} binding=${Boolean(projectBinding)}`);
+        return {};
+      }
       if (receipt && input.session_host === "codex") {
         presentedProcedureRefs = available
           .filter(entry => entry.candidate.member === "experience" && entry.ref?.member === "experience")
@@ -974,8 +1023,9 @@ export class CodexHookBridge {
   private async tool(input: HookInput, projectScope: HookProjectScope | null): Promise<JsonObject> {
     const rawSignal = this.signals.signal(input) ?? this.signals.gap(input);
     const toolUseId = text(input.tool_use_id);
-    const traceObserved = isCodexHostTraceToolEvent(input) && Boolean(toolUseId && /^[A-Za-z0-9._:-]{1,128}$/u.test(toolUseId));
+    const traceObserved = isHostTraceToolEvent(input) && Boolean(toolUseId && /^[A-Za-z0-9._:-]{1,128}$/u.test(toolUseId));
     let queued: JsonObject | null = null;
+    let traceTerminal = false;
     if (traceObserved && projectScope && typeof input.session_id === "string" && /^[A-Za-z0-9._:-]{1,128}$/u.test(input.session_id)
       && typeof input.turn_id === "string" && /^[A-Za-z0-9._:-]{1,128}$/u.test(input.turn_id)) {
       // Retry old, due events before taking another queue slot. Replayed events
@@ -990,8 +1040,15 @@ export class CodexHookBridge {
       } catch { /* Backlog maintenance must not hide the current capture result. */ }
       try { queued = enqueueToolTraceRetry(this.service.store.paths.root, projectScope.id, input) as JsonObject; }
       catch { return { systemMessage: "Craft Context 存储繁忙，本次工具轨迹未能记录或排队。", trace_capture: { status: "queue_unavailable" } }; }
-      if (queued.status === "trace_terminal") return { trace_capture: { status: "rejected", reason_code: "trace_terminal" } };
-      if (!["queued", "already_queued"].includes(String(queued.status))) {
+      // A Claude native completion can arrive after its turn closed. Its Trace
+      // event is already terminal, but the verified signal must still reach the
+      // journal so the original receipt can finalize.
+      if (queued.status === "trace_terminal") {
+        if ((input as Record<PropertyKey, unknown>)[NATIVE_ASYNC_COMPLETION] !== true)
+          return { trace_capture: { status: "rejected", reason_code: "trace_terminal" } };
+        traceTerminal = true; queued = null;
+      }
+      if (queued && !["queued", "already_queued"].includes(String(queued.status))) {
         const full = queued.status === "queue_full";
         return { systemMessage: full ? "Craft Context 工具轨迹队列已满，本次工具轨迹被明确拒绝。" : "Craft Context 存储繁忙，本次工具轨迹未能记录或排队。",
           trace_capture: { status: queued.status, ...(queued.reason_code ? { reason_code: queued.reason_code } : {}), ...(queued.retryable === true ? { retryable: true } : {}) } };
@@ -1004,15 +1061,16 @@ export class CodexHookBridge {
         ...(scenario.coarse_scenario_key ? { coarse_scenario_key: scenario.coarse_scenario_key } : {}) } : captured, projectScope);
     }
     if (traceObserved && !rawSignal) {
-      const marker = stableDigest({ host: "codex", scope: projectScope, session_id: text(input.session_id), turn_id: text(input.turn_id), tool_use_id: toolUseId });
+      const marker = stableDigest({ host: hookHost(input), scope: projectScope, session_id: text(input.session_id), turn_id: text(input.turn_id), tool_use_id: toolUseId });
       const signal = { id: `codex_trace_marker_${marker.slice(-20)}`, tool: "host_trace", kind: "other" as const, outcome: "unknown" as const, digest: marker, verifier: null, host_trace_observed: true };
       await this.journal.record(input, signal, projectScope);
     }
     let traceCapture: JsonObject | null = null;
     try {
-      traceCapture = queued && projectScope
+      traceCapture = traceTerminal ? { status: "rejected", reason_code: "trace_terminal" }
+        : queued && projectScope
         ? processExactToolTraceRetry(this.service.store.paths.root, projectScope.id, input, () => this.traceCapture.captureTool(input, projectScope)) as JsonObject
-        : input.session_host === "codex" ? this.traceCapture.captureTool(input, projectScope) : null;
+        : input.session_host === "codex" || input.session_host === "claude" ? this.traceCapture.captureTool(input, projectScope) : null;
       if (traceCapture?.status === "waiting" && traceCapture.reason_code !== "capture_unavailable") {
         traceCapture = { status: "rejected", reason_code: traceCapture.reason_code === "terminal_already_closed" ? "trace_terminal" : traceCapture.reason_code };
       } else if (traceCapture?.status === "waiting" && queued && projectScope) {
@@ -1090,7 +1148,7 @@ export class CodexHookBridge {
     let retryId: string | null = null;
     const finalized = member === "experience" ? this.service.store.transaction(() => {
       const result = this.learning.finalize(input, projectScope, taskGoal, journal);
-      if (input.session_host === "codex" && (queuedTool || Array.isArray(journal?.signals) && journal.signals.some(value => value && typeof value === "object"
+      if ((input.session_host === "codex" || input.session_host === "claude") && (queuedTool || Array.isArray(journal?.signals) && journal.signals.some(value => value && typeof value === "object"
         && !Array.isArray(value) && (value as JsonObject).host_trace_observed === true))) retryId = this.traceCapture.queueTerminalRetry(input, projectScope, result);
       this.recordObservedContextUse(input, journal);
       return result;
@@ -1129,7 +1187,7 @@ export class CodexHookBridge {
     const guidance = [
       this.verificationGapGuidance(input, journal),
     ].filter(Boolean).join("\n");
-    const automaticCandidate = member === "experience" && input.session_host === "codex"
+    const automaticCandidate = member === "experience" && (input.session_host === "codex" || input.session_host === "claude")
       ? this.traceCapture.captureAutomaticRecoveryCandidate(input, projectScope, terminalCapture) : null;
     if (automaticCandidate && typeof automaticCandidate.status === "string") {
       try { this.service.store.appendEvent("codex-hook", "codex_hook.trace_distillation_ticket", {

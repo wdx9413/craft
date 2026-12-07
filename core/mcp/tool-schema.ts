@@ -217,6 +217,8 @@ const TYPES_BY_TOOL: Readonly<Record<string, Readonly<Record<string, ParamType>>
   craft_outcome_observer_observe: { environment_fingerprint: "string" },
   craft_procedure_host_control: { scope: "string", input: "object", principal_ids: "array" },
   craft_procedure_decision_evaluate: { scope: "string", expected_version: "integer", principal_ids: "array" },
+  craft_procedure_graph_deviation_replan: { scope: "string", expected_version: "integer", candidate_patch: "object", principal_ids: "array" },
+  craft_learning_cycle_failure_revision: { scenario_key: "string", target_ref: "object", revised_text: "string", counterfactual_lesson: "string", expected_procedure_version: "integer", base_content_digest: "string", principal_ids: "array" },
   craft_procedure_invocation_transition: { scope: "string", expected_version: "integer", principal_ids: "array" },
   craft_procedure_invocation_bind: { model_fingerprint: "string", budget_fingerprint: "string", scope: "string", expected_version: "integer", principal_ids: "array", procedure_version: "integer", input_refs: "object", allowed_effects: "array", max_dispatches: "integer", ttl_ms: "integer" },
   craft_procedure_invocation_dispatch: { scope: "string", expected_version: "integer", principal_ids: "array", precondition_evidence: "object" },
@@ -265,6 +267,9 @@ const TYPES_BY_TOOL: Readonly<Record<string, Readonly<Record<string, ParamType>>
   craft_context_correction_decide: { task_id: "string", decision: "string", reason: "string", now: "string" },
   craft_codebase_symbol_usage_record: { index_id: "string", symbol_id: "string", outcome: "string", now: "string" },
   craft_codebase_symbol_usage_get: { index_id: "string" },
+  craft_context_markdown_export: { project_root: "string", id: "string", candidate_id: "string", body: "string", statement: "string", title: "string", scope: "object", target_scope: "string" },
+  craft_context_markdown_view: { project_root: "string", content_ref: "object", id: "string", candidate_id: "string", target_scope: "string" },
+  craft_context_markdown_browse: { project_root: "string", limit: "integer" },
 };
 
 const objectSchema = (toolName: string, required: string[] = [], optional: string[] = []): JsonObject => ({ type: "object",

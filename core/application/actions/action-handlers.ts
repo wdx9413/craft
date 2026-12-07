@@ -17,6 +17,7 @@ import { lspCommandIsAbsolute } from "../../codebase-lsp-readiness.ts";
 import { bindEvolutionProjectArgs, bindProgramMemoryExperienceArgs, interactionEnrollmentEpoch } from "../../evolution-project-binding.ts";
 import { PROJECT_BOUND_EXPERIENCE_TOOLS, PROJECT_EVOLUTION_TOOLS } from "../../mcp/evolution-tools.ts";
 import { createSelfEvolutionToolHandlers } from "../../self-evolution/tools.ts";
+import { createMarkdownToolHandlers } from "../../self-evolution/markdown-tools.ts";
 import { readInteractionCandidate, revokeInteractionCandidate, listInteractionCandidates } from "../../interaction-candidates.ts";
 import { verifyInsightArchiveSource } from "../../insight-source-verification.ts";
 import { createInteractionRecallReceipt, recallInteractionCandidates } from "../../interaction-candidate-recall.ts";
@@ -186,6 +187,7 @@ export function createActionHandlers(service: CraftService, mountedComponent?: C
       ...createEvaluationHandlers(service),
       ...createWorkspaceHandlers(service),
       ...createSelfEvolutionToolHandlers(service.store.paths),
+      ...createMarkdownToolHandlers(service.store.paths, service.store),
       craft_info: (a) => service.info(a),
       craft_context_tools_discover: service.contextToolsDiscover.bind(service),
       craft_context_doctor: service.contextReadinessDoctor.bind(service),
@@ -462,6 +464,8 @@ export function createActionHandlers(service: CraftService, mountedComponent?: C
       craft_codebase_asset_restore: (a) => service.componentAssetRestore("codebase", a),
       craft_procedure_host_control: (a) => service.procedureHostControl(a),
       craft_procedure_decision_evaluate: (a) => service.procedureDecisionEvaluate(a),
+      craft_procedure_graph_deviation_replan: (a) => service.procedureGraphDeviationReplan(a),
+      craft_learning_cycle_failure_revision: (a) => service.learningCycleFailureRevision(a),
       craft_procedure_invocation_bind: (a) => service.procedureInvocationBind(a),
       craft_procedure_invocation_dispatch: (a) => service.procedureInvocationDispatch(a),
       craft_procedure_invocation_report: (a) => service.procedureInvocationReport(a),

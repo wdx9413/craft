@@ -72,6 +72,15 @@ function save(store: SelfEvolutionStore, record: GovernanceRecord): GovernanceRe
   return store.save("self_evolution_governance", record.id, record as unknown as JsonObject, record.version) as unknown as GovernanceRecord;
 }
 
+function simEvent(type: string, at: string, rationale: string, expected: string,
+  context: JsonObject, observed: string | null = null): JsonObject {
+  return {
+    type, at, rationale, expected_effect: expected, observed_effect: observed,
+    evaluation_context: context,
+    applicability: { purpose: ["reuse"], audience: ["project"], retention: ["long_term"] },
+  };
+}
+
 export function globalRecordId(contentDigest: string): string {
   return `self_evolution_global_${contentDigest.replace(/^sha256:/u, "").slice(0, 24)}`;
 }
@@ -142,7 +151,13 @@ export function qualifyGlobalCandidate(store: SelfEvolutionStore, input: GlobalQ
     evidence_refs: [...new Set([input.held_out.evidence_digest, ...(first.evidence_refs ?? [])])],
     evaluation_refs: [input.held_out.evidence_digest],
     promotion_refs: [text(input.approval_ref)],
-    history: [{ type: "global_qualification", at: now, matched_pairs: input.matched_pairs, approval_ref: text(input.approval_ref) }],
+    history: [
+      { type: "global_qualification", at: now, matched_pairs: input.matched_pairs, approval_ref: text(input.approval_ref) },
+      simEvent("sim.global_candidate", now, "global qualification passed project, held-out and pair gates",
+        "make this asset available to canary projects without widening scope",
+        { verifier: input.held_out.verifier, contract_id: input.held_out.contract_id, held_out: true,
+          scenario_key: first.scenario_key, scope: globalScope([...projects.keys()]), matched_pairs: input.matched_pairs }),
+    ],
     feedback: [],
     created_at: now,
     updated_at: now,
@@ -177,7 +192,17 @@ export function promoteGlobalCurrent(store: SelfEvolutionStore, input: GlobalCur
   const transitioned = projectTransition(record, "global_current", {
     type: "global_current", approval_ref: text(input.approval_ref), matched_pairs: input.matched_pairs,
   }, now);
-  return save(store, transitioned);
+  const withSim: GovernanceRecord = {
+    ...transitioned,
+    version: transitioned.version + 1,
+    updated_at: now,
+    history: [...transitioned.history, simEvent("sim.global_current", now,
+      "global canary passed and current activation was approved",
+      "reuse this global asset in projects that explicitly allow global context",
+      { verifier: "global-governance", held_out: true, scenario_key: record.scenario_key,
+        scope: record.scope_envelope, matched_pairs: input.matched_pairs })],
+  };
+  return save(store, withSim);
 }
 
 export function feedbackGlobal(store: SelfEvolutionStore, input: GlobalFeedbackInput): GovernanceRecord {
@@ -210,7 +235,9 @@ export function feedbackGlobal(store: SelfEvolutionStore, input: GlobalFeedbackI
     ...(rollbackRef ? { rollback_ref: rollbackRef } : {}),
     review_required: true,
     review_status: "required",
-    feedback: [...next.feedback, { status: input.status, receipt_id: text(input.receipt_id), review_required: true, at: now }],
+    feedback: [...next.feedback, { status: input.status, receipt_id: text(input.receipt_id), review_required: true, at: now },
+      simEvent("sim.feedback", now, "global asset received negative feedback", "review and roll back if the regression is confirmed",
+        { verifier: "global-governance", scenario_key: record.scenario_key, scope: record.scope_envelope }, input.status)],
   });
 }
 

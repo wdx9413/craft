@@ -72,6 +72,10 @@ export function normalizeScope(value: unknown): ScopeEnvelope {
   const deviceIds = strings(input.device_ids, "scope_envelope.device_ids");
   const userId = input.user_id === undefined ? undefined : text(input.user_id, "scope_envelope.user_id", 300);
   const tenantId = input.tenant_id === undefined ? undefined : text(input.tenant_id, "scope_envelope.tenant_id", 300);
+  const custody = input.custody === undefined ? undefined : text(input.custody, "scope_envelope.custody", 300);
+  const audience = strings(input.audience, "scope_envelope.audience");
+  const purpose = strings(input.purpose, "scope_envelope.purpose");
+  const retention = strings(input.retention, "scope_envelope.retention");
   if (visibility === "project" && projectIds.length === 0) throw new Error("project scope requires project_ids");
   if (visibility === "device" && deviceIds.length === 0) throw new Error("device scope requires device_ids");
   if (visibility === "user" && !userId) throw new Error("user scope requires user_id");
@@ -81,6 +85,10 @@ export function normalizeScope(value: unknown): ScopeEnvelope {
     ...(deviceIds.length ? { device_ids: deviceIds } : {}),
     ...(userId ? { user_id: userId } : {}),
     ...(tenantId ? { tenant_id: tenantId } : {}),
+    ...(custody ? { custody } : {}),
+    ...(audience.length ? { audience } : {}),
+    ...(purpose.length ? { purpose } : {}),
+    ...(retention.length ? { retention } : {}),
   };
 }
 
