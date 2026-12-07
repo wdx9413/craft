@@ -56,6 +56,7 @@
 | [0050](0050-package-names-follow-roles-contracts-renamed-last.md) | 包名跟随角色；`craft-common-base` 的角色是 contracts，改名最后落地 |
 | [0051](0051-evaluator-imports-no-subject-implementation.md) | 评测器不 import 被测实现；Craft 一致性套件搬入 `craft`，引擎保持通用 |
 | [0052](0052-capability-pack-descriptor-drives-plugins.md) | 能力包是插件源的描述符，插件包是它的发行投影；产品目录从描述符推导，第三方经 `CRAFT_CAPABILITY_PACKS` 接入 |
+| [0053](0053-unified-product-version-and-memory-read-ownership.md) | 产品版本统一到运行时版本，能力包仍独立发布；Memory 读侧归 Memory 能力 |
 
 ## 与技术文档的关系
 

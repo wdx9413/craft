@@ -181,5 +181,10 @@
   "core/workflow-registry.ts",
   "core/workflow.ts",
   "core/workspace-observer.ts",
-  "core/workspace.ts"
+  "core/workspace.ts",
+  "eval-conformance/craft-service-interface.ts",
+  "eval-conformance/craft-service-shim.ts",
+  "eval-conformance/eval-cases.ts",
+  "eval-conformance/paired-value-runs.ts",
+  "eval-conformance/suite.ts"
 ]

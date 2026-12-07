@@ -32,7 +32,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CRAFT_CAPABILITIES } from "../../core/capability-catalog.ts";
 import {
-  INDEPENDENT_HOOK_PRODUCTS, INDEPENDENT_MCP_PRODUCTS, RELEASE_PRODUCTS, type ReleaseProduct,
+  INDEPENDENT_HOOK_PRODUCTS, INDEPENDENT_MCP_PRODUCTS, RELEASE_PRODUCTS, SOURCE_ONLY_PRODUCTS, type ReleaseProduct,
 } from "../../core/release-catalog.ts";
 import { MCP_PRODUCT_SURFACES } from "../../core/interfaces/mcp/product-launch.ts";
 
@@ -42,7 +42,9 @@ const readJson = (path: string): Record<string, unknown> => JSON.parse(readFileS
 const failures: string[] = [];
 const note = (message: string): void => { failures.push(message); };
 
-const products: readonly ReleaseProduct[] = [...RELEASE_PRODUCTS, ...INDEPENDENT_HOOK_PRODUCTS, ...INDEPENDENT_MCP_PRODUCTS];
+const products: readonly ReleaseProduct[] = [
+  ...RELEASE_PRODUCTS, ...INDEPENDENT_HOOK_PRODUCTS, ...INDEPENDENT_MCP_PRODUCTS, ...SOURCE_ONLY_PRODUCTS,
+];
 const productNames = new Set<string>(products.map((product) => product.name));
 const surfaces = new Set(Object.values(MCP_PRODUCT_SURFACES) as string[]);
 
@@ -66,6 +68,13 @@ for (const product of products) {
   // do not apply; it still must ship the shared runtime bundle.
   if (product.name === "craft") {
     if (!existsSync(join(directory, "dist", "plugin", "craft-mcp.cjs"))) note("product craft has no dist/plugin/craft-mcp.cjs");
+    continue;
+  }
+  if (product.source_only) {
+    // Source-only skill/command packs are copied from their owning capability
+    // repository. No bundle or MCP manifest is expected; the source directory
+    // itself is the shipped artifact.
+    if (!existsSync(join(directory, ".claude-plugin", "plugin.json"))) note(`source-only product ${product.name} has no .claude-plugin/plugin.json`);
     continue;
   }
   if (product.surface.startsWith("standalone-")) {

@@ -1,6 +1,10 @@
 # ADR-0051：评测器不 import 被测实现，被测对象由所有者以 npm 包供给
 
-状态：Accepted
+状态：Accepted（已实施）
+
+> **实施记录（2026-12-07）**：`craft-eval/src` 的 `@craft/capability-*` import 已归零，`craft-eval` 的 `@craft/*` 运行时依赖已清空。Craft 专属的一致性套件（`suite.ts`、`eval-cases.ts`、`paired-value-runs.ts`、`craft-service-shim.ts`、`craft-service-interface.ts`，共 2016 行）搬入 `craft/eval-conformance/`；`craft-eval` 保留通用引擎（suite/case 模型、执行、判分、统计、报告）并通过 package `exports` 子路径暴露给 `craft`。`craft` 的 `eval:*` 入口与 `scripts/dev/load-env.ts` 已同批改指新位置；`craft-eval` 的 `craft-common-log` 与 `craft-common-ontology` 幻影依赖已删除，`package-graph` baseline 已收紧一条。
+>
+> 仍待完成：把 `eval-conformance/` 的 9 处能力实现调用改为 `SubjectAdapter.observe` 注入（当前它们在 `craft` 侧直接 import 能力实现——这在所有者仓库内合法，但离 ADR 设想的"评测器不认识被测实现"还有一步）。该步骤需要 `craft` 侧先具备 `KnowledgeRelationKernel` 的 `neighbors`/`retract` 等操作，属能力补齐而非文件搬移。
 
 `craft-eval` 必须解耦：**评测引擎不得 import 任何能力包的具体实现**。被测对象由它的所有者（`craft`）以 npm 包装配，作为 subject / 端口交给引擎执行。评测器只负责运行、判分、比较、证据与报告——这正是 [dependency-design.md](../architecture/dependency-design.md) 里"评测器依赖被测实现，让独立评测在结构上不成立"那条缺陷的修复。
 

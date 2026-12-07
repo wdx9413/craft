@@ -1245,8 +1245,9 @@
     {
       "name": "capability-protocol",
       "include": [
+        "core/capability-catalog.ts",
         "core/hook-plane.ts",
-        "core/capability-catalog.ts"
+        "core/unowned-tool-ledger.ts"
       ],
       "tests": [
         "tests/capability-protocol.test.ts",

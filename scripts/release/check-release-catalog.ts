@@ -32,7 +32,7 @@ for (const product of INDEPENDENT_HOOK_PRODUCTS) {
   for (const host of ["claude", "codex"]) {
     const path = join(root, "plugins", product.name);
     const manifest = JSON.parse(await readFile(join(path, `.${host}-plugin/plugin.json`), "utf8"));
-    assert.equal(manifest.version, product.version);
+    assert.equal(manifest.version, releaseProductVersion(product));
     assert.equal(manifest.mcpServers, undefined, "Datasec must not load an MCP runtime");
     await access(join(path, manifest.hooks));
     await access(join(path, "dist/hook.mjs"));
@@ -43,7 +43,7 @@ for (const product of INDEPENDENT_MCP_PRODUCTS) {
   for (const host of ["claude", "codex"]) {
     const manifest = JSON.parse(await readFile(join(path, `.${host}-plugin/plugin.json`), "utf8")) as { name?: string; version?: string; hooks?: string };
     assert.equal(manifest.name, product.name);
-    assert.equal(manifest.version, product.version);
+    assert.equal(manifest.version, releaseProductVersion(product));
     assert.equal(manifest.hooks, undefined, `${product.name} is MCP-only and must not install hooks`);
   }
   await access(join(path, ".mcp.json"));

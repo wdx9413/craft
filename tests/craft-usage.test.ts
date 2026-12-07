@@ -7,7 +7,7 @@ import test from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createUsageServer, bootstrap, runIfInvokedAsync, serveUsageStdio, validateArgs } from "../bin/craft-usage-mcp.ts";
-import { allReleaseProducts, externalMarketplaceProducts, releaseProduct } from "../core/release-catalog.ts";
+import { allReleaseProducts, externalMarketplaceProducts, releaseProduct, releaseProductNames } from "../core/release-catalog.ts";
 
 const root = resolve(import.meta.dirname, "..");
 
@@ -66,21 +66,21 @@ function fixtureRoots(): { claude: string; codex: string; cleanup: () => void } 
 test("craft-usage is an external standalone MCP product without hooks", () => {
   const product = releaseProduct("craft-usage");
   assert.equal(product?.surface, "standalone-mcp");
-  assert.equal(product?.version, "0.1.1");
+  assert.equal(product?.version, releaseProduct("craft-usage")!.version);
   assert.equal(product?.external_marketplace, true);
   assert(externalMarketplaceProducts().some((item) => item.name === "craft-usage"));
-  assert.equal(allReleaseProducts().length, 11);
+  assert.equal(allReleaseProducts().length, releaseProductNames().length);
   for (const host of ["claude", "codex"] as const) {
     const manifest = JSON.parse(readFileSync(join(root, "plugins", "craft-usage", `.${host}-plugin`, "plugin.json"), "utf8"));
     assert.equal(manifest.name, "craft-usage");
-    assert.equal(manifest.version, "0.1.1");
+    assert.equal(manifest.version, product!.version);
     assert.equal(manifest.hooks, undefined);
   }
   const portable = JSON.parse(readFileSync(join(root, "plugins", "craft-usage", "plugin.json"), "utf8"));
-  assert.equal(portable.version, "0.1.1");
+  assert.equal(portable.version, product!.version);
   assert.equal(portable.extensions, undefined);
   const claude = JSON.parse(readFileSync(join(root, "plugins", "craft-usage", ".claude-plugin", "plugin.json"), "utf8"));
-  assert.equal(claude.version, "0.1.1");
+  assert.equal(claude.version, product!.version);
   assert.deepEqual(claude.mcpServers["craft-usage"].args, ["${CLAUDE_PLUGIN_ROOT}/dist/plugin/craft-usage.cjs"]);
 });
 

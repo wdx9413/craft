@@ -1,6 +1,6 @@
 {
   "name": "craft-usage",
-  "version": "0.1.2",
+  "version": "0.25.0",
   "description": "Read-only token usage for Claude Code and Codex: per-model overview, craft-context plugin cost, and instruction-file injections",
   "author": {
     "name": "wdx9413"

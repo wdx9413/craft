@@ -159,7 +159,7 @@ node scripts/init-docs.mjs --root .
 | L1 端到端演练（玩具仓库） | 跑通 9 个阶段，暴露并修掉 3 个真问题（设计 §15c） |
 | 真实项目 L1 演练（craft-usage 真实代码副本） | 红→绿、双轴 review、retro、learning 6 道门；发现并修掉 import 即执行 `main()` 的 bug |
 | `claude plugin validate` | 通过 |
-| Codex 插件安装验证 | 通过（`codex plugin marketplace add .` + `codex plugin add craft-super-code@craft-super-code`，installed/enabled v0.4.0，验证后已清理） |
+| Codex 插件安装验证 | 通过（`codex plugin marketplace add .` + `codex plugin add craft-super-code@craft-super-code`，installed/enabled v0.25.0，验证后已清理） |
 
 **别把 100% 当成路由已验证。** 训练集是调参输入，留出集才是对照；留出集的 miss 来自词法代理本身的局限（纯语义的提问没有共享词汇就路由不到）。真正的门是 Tier 2.5（真实 agent 是否触发），评测框架已实现，并已用真实 Claude CLI 跑出第一批数字：
 

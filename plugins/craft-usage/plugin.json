@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "craft-usage",
-  "version": "0.1.2",
+  "version": "0.25.0",
   "description": "Standalone craft-usage Skill and MCP",
   "license": "MIT"
 }

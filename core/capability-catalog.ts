@@ -55,5 +55,10 @@ export const CRAFT_CAPABILITIES: readonly CraftCapability[] = [
  * owner must handle the absence rather than receive a plausible default.
  */
 export function ownerOfTool(toolName: string): string | undefined {
-  return CRAFT_CAPABILITIES.find((capability) => capability.owns.test(toolName))?.name;
+  return CRAFT_CAPABILITIES.find((capability) => {
+    // `owns` is a RegExp supplied by a capability package. Reset lastIndex so a
+    // /g regex cannot make attribution depend on the previous lookup.
+    capability.owns.lastIndex = 0;
+    return capability.owns.test(toolName);
+  })?.name;
 }

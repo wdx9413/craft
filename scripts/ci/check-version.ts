@@ -87,7 +87,14 @@ for (const path of ["adapters/workbuddy-expert/skills/craft-route/SKILL.md",
  * its extension version to equal the npm Runtime package version.
  */
 const marketplaceRoot = resolve(root, "..", "craft-marketplace");
-if (existsSync(resolve(marketplaceRoot, "release.json"))) {
+const marketplaceReleasePath = resolve(marketplaceRoot, "release.json");
+if (!existsSync(marketplaceRoot)) {
+  throw new Error("craft-marketplace repository is missing; a skipped version check is not a clean audit");
+}
+if (!existsSync(marketplaceReleasePath)) {
+  throw new Error("craft-marketplace/release.json is missing; a skipped version check is not a clean audit");
+}
+{
   const marketplaceVersion = (await jsonAt(marketplaceRoot, "release.json")).version;
   if (typeof marketplaceVersion !== "string" || !/^\d+\.\d+\.\d+$/u.test(marketplaceVersion)) {
     throw new Error("craft-marketplace/release.json must provide a semantic Marketplace version");
@@ -104,17 +111,25 @@ if (existsSync(resolve(marketplaceRoot, "release.json"))) {
     if (typeof componentVersion !== "string" || !/^\d+\.\d+\.\d+$/u.test(componentVersion)) {
       throw new Error(`craft-marketplace/release.json component_releases.${componentName}.version must be a semantic component version`);
     }
+    let checkedManifest = false;
     for (const path of paths) {
       if (!existsSync(resolve(marketplaceRoot, path))) continue;
+      checkedManifest = true;
       const manifestVersion = (await jsonAt(marketplaceRoot, path)).version;
       if (manifestVersion !== componentVersion) {
         throw new Error(`craft-marketplace/${path} version ${String(manifestVersion)} differs from component release ${componentVersion}`);
       }
     }
+    if (!checkedManifest) {
+      throw new Error(`craft-marketplace/release.json lists component ${componentName}, but no component manifest exists to verify`);
+    }
   }
 
   const catalogPath = ".claude-plugin/marketplace.json";
-  if (existsSync(resolve(marketplaceRoot, catalogPath))) {
+  if (!existsSync(resolve(marketplaceRoot, catalogPath))) {
+    throw new Error(`craft-marketplace/${catalogPath} is missing; a skipped catalog version check is not a clean audit`);
+  }
+  {
     const catalogVersion = (await jsonAt(marketplaceRoot, catalogPath)).version;
     const marketplaceReadme = await readFile(resolve(marketplaceRoot, "README.md"), "utf8");
     const craftVersionLine = marketplaceReadme.split(/\r?\n/u).find((line) => /^- Craft version/u.test(line));

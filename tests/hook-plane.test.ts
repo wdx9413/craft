@@ -147,6 +147,26 @@ test("attributes a tool to its owning capability, and leaves the rest unowned", 
   } finally { await close(f); }
 });
 
+import { ACTIVE_TOOLS } from "../core/interfaces/mcp-server.ts";
+import { STRICT_OWNERSHIP_FAMILIES, UNOWNED_CAPABILITY_FAMILY_TOOLS, UNOWNED_CORE_FAMILIES } from "../core/unowned-tool-ledger.ts";
+
+test("every unowned tool is either an exact ledger entry or a declared core family, and no owned tool is in the ledger", () => {
+  const toolNames = ACTIVE_TOOLS.map((tool) => tool.name);
+  const unowned = toolNames.filter((name) => ownerOfTool(name) === undefined);
+  for (const name of unowned) {
+    if (STRICT_OWNERSHIP_FAMILIES.some((prefix) => name.startsWith(prefix))) {
+      assert.ok(UNOWNED_CAPABILITY_FAMILY_TOOLS.has(name), `${name} is an unclaimed tool in a strict capability family and must be in the ledger with a reason`);
+    } else {
+      assert.ok(UNOWNED_CORE_FAMILIES.some((family) => name.startsWith(family.prefix) && family.reason.length > 0), `${name} has no declared unowned-family reason`);
+    }
+  }
+  for (const name of UNOWNED_CAPABILITY_FAMILY_TOOLS) {
+    assert.ok(toolNames.includes(name), `ledger entry ${name} is not an active tool`);
+    assert.equal(ownerOfTool(name), undefined, `ledger entry ${name} is claimed by a capability; remove it from the ledger`);
+  }
+  assert.ok(unowned.length > 0, "the catalog must have tools to attribute");
+});
+
 test("leaves the dispatch path untouched when nothing is attached", async () => {
   const f = await fixture([]);
   try {

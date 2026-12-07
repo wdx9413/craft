@@ -45,10 +45,15 @@ const manifest = JSON.parse(readFileSync(resolve(root, "tests/coverage-gates.jso
 // Ordinary selection keeps its historical per-group behaviour.
 const fullInventory = process.argv.includes("--full");
 if (fullInventory) {
-  const files = spawnSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"], { cwd: root, encoding: "utf8" })
-    .stdout?.split("\0").filter(Boolean) ?? [];
+  const listed = spawnSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"], { cwd: root, encoding: "utf8" });
+  if (listed.error || listed.status !== 0) {
+    throw new Error(`coverage inventory: git ls-files failed: ${String(listed.error ?? `exit ${listed.status}`)}`);
+  }
+  const files = listed.stdout.split("\0").filter(Boolean);
+  if (files.length === 0) throw new Error("coverage inventory: git returned no files; an empty scan cannot be a clean gate");
   const typeOnly = Object.fromEntries((manifest as GateManifest & { type_only?: string[] }).type_only?.map(path => [path, readFileSync(resolve(root, path), "utf8")]) ?? []);
   const inventory = coverageInventory(files, manifest.groups, [], typeOnly);
+  if (inventory.production.length === 0) throw new Error("coverage inventory: no production files found; an empty denominator cannot be a clean gate");
   if (inventory.missing.length) {
     process.stderr.write(`coverage inventory incomplete: ${inventory.missing.length} production file(s) have no gate group\n` +
       `${inventory.missing.map(path => `  ${path}`).join("\n")}\n`);

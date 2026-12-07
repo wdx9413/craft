@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { runPairedValueCases } from "craft-eval/paired-value-runs";
+import { runPairedValueCases } from "../eval-conformance/paired-value-runs.ts";
 import type { EvalTrial } from "craft-eval/model";
 import {
   CONTEXT_SUPPLY_MARKER, MEMORY_SUPPLY_FACT, MEMORY_SUPPLY_MARKER, PROACTIVE_SCENARIOS,

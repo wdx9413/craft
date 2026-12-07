@@ -1,6 +1,6 @@
 {
   "name": "craft-marketplace",
-  "version": "0.21.14",
+  "version": "0.25.0",
   "owner": {
     "name": "wdx9413"
   },
@@ -17,6 +17,21 @@
       "name": "craft-context",
       "source": "./plugins/craft-context",
       "description": "craft-context Skill and MCP"
+    },
+    {
+      "name": "craft-datasec",
+      "source": "./plugins/craft-datasec",
+      "description": "craft-datasec independent local redaction hooks"
+    },
+    {
+      "name": "craft-usage",
+      "source": "./plugins/craft-usage",
+      "description": "craft-usage read-only host token usage report"
+    },
+    {
+      "name": "craft-super-code",
+      "source": "./plugins/craft-super-code",
+      "description": "craft-super-code Skill and MCP"
     },
     {
       "name": "craft-knowledge",
@@ -52,21 +67,6 @@
       "name": "craft-runtime",
       "source": "./plugins/craft-runtime",
       "description": "craft-runtime Skill and MCP"
-    },
-    {
-      "name": "craft-datasec",
-      "source": "./plugins/craft-datasec",
-      "description": "craft-datasec independent local redaction hooks"
-    },
-    {
-      "name": "craft-usage",
-      "source": "./plugins/craft-usage",
-      "description": "craft-usage read-only host token usage report"
-    },
-    {
-      "name": "craft-super-code",
-      "source": "./plugins/craft-super-code",
-      "description": "craft-super-code Skill and MCP"
     }
   ]
 }

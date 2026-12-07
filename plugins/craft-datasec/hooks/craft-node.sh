@@ -38,18 +38,40 @@ fi
 
 # A probe the shim can call as a function (test harnesses inject one).
 craft_probe() {
-    # Prints nothing and exits 0 iff the interpreter reports a version >= 23
-    # AND can read the bundle. stdout is discarded too: a name that resolves
-    # to a non-Node stub (Windows' WSL node alias prints a UTF-16 install
-    # notice on stdout) must not leak its banner into the hook's output.
-    local version
+    # Prints nothing and exits 0 iff the interpreter reports a version that can
+    # load the bundle AND can read it. stdout is discarded too: a name that
+    # resolves to a non-Node stub (Windows' WSL node alias prints a UTF-16
+    # install notice on stdout) must not leak its banner into the hook's output.
+    #
+    # The bundle imports `node:sqlite` statically at its top level, and that
+    # module only loads without a flag from 22.13 and from 23.4 on. Node
+    # 22.5-22.12 and 23.0-23.3 have the module but still need
+    # --experimental-sqlite, so accepting them would pass the probe and then
+    # crash the hook on its first import.
+    local version major minor
     version=$("$1" -p process.versions.node 2>/dev/null) || return 1
     case "$version" in
         [0-9]*) ;;
         *) return 1 ;;
     esac
-    [ "${version%%.*}" -ge 23 ] 2>/dev/null || return 1
-    return 0
+    major="${version%%.*}"
+    minor="${version#*.}"; minor="${minor%%.*}"
+    case "$major" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    case "$minor" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    if [ "$major" -ge 24 ]; then
+        return 0
+    fi
+    if [ "$major" -eq 23 ] && [ "$minor" -ge 4 ]; then
+        return 0
+    fi
+    if [ "$major" -eq 22 ] && [ "$minor" -ge 13 ]; then
+        return 0
+    fi
+    return 1
 }
 
 craft_readable() {
@@ -61,12 +83,19 @@ craft_readable() {
 craft_failed=""
 craft_found=""
 craft_found_version=""
+seen_version=""
 
 craft_try() {
     [ -n "$craft_found" ] && return 0
     command -v "$1" >/dev/null 2>&1 || { craft_failed="${craft_failed:+$craft_failed, }$1 (not found)"; return 0; }
     if ! craft_probe "$1"; then
-        craft_failed="${craft_failed:+$craft_failed, }$1 (probe failed)"
+        # Name the version that was rejected: "probe failed" alone leaves the
+        # operator guessing between a missing binary and a too-old Node.
+        seen_version=$("$1" -p process.versions.node 2>/dev/null) || seen_version=""
+        case "$seen_version" in
+            [0-9]*) craft_failed="${craft_failed:+$craft_failed, }$1 (Node $seen_version; needs 23.4+ for node:sqlite)" ;;
+            *) craft_failed="${craft_failed:+$craft_failed, }$1 (probe failed)" ;;
+        esac
         return 0
     fi
     if ! craft_readable; then
@@ -85,19 +114,19 @@ craft_try() {
     craft_found_version=$("$1" -p process.versions.node 2>/dev/null)
     return 0
 }
-# (craft_found_version is recorded for future diagnostics, not asserted:
-# the >=23 check already happened inside craft_probe.)
+# craft_found_version is recorded so a failed search can name the version it
+# rejected; the acceptance check itself lives in craft_probe.
 
 # Where a resolved absolute Node may be remembered for the day. The entry is
-# only honoured while PATH and the bundle's directory are unchanged, so a
-# different session or an updated plugin re-runs the search.
+# honoured only while PATH is unchanged and the remembered interpreter still
+# passes the probe, so a different session or an updated plugin re-runs the
+# search.
 craft_memo=""
 case "${OSTYPE:-}" in
     msys*|cygwin*)
         if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then craft_memo="$CLAUDE_CONFIG_DIR/craft"; fi
         [ -n "$craft_memo" ] || craft_memo="${USERPROFILE:-${HOME:-}}/.claude/craft"
         craft_memo="$craft_memo/launcher-node"
-        craft_target_dir="${CRAFT_TARGET%[\\/]*}"
         ;;
 esac
 
@@ -127,17 +156,41 @@ craft_remember() {
         2>/dev/null > "$craft_memo" || true
 }
 
+# Probe-only mode: report what the probe thinks of one interpreter and exit,
+# without running the bundle. It makes the acceptance rule testable on its own
+# and lets an operator ask the shim what it will do before installing a hook.
+if [ "${CRAFT_NODE_PROBE_ONLY:-}" = "1" ]; then
+    candidate="${CRAFT_NODE_BIN:-node}"
+    # craft_try always succeeds as a function; the outcome is whether it found
+    # an interpreter, not its exit status.
+    craft_try "$candidate"
+    if [ -z "$craft_found" ]; then
+        echo "rejected: ${craft_failed:-no detail}" >&2
+        exit 1
+    fi
+    echo "accepted: $candidate ($craft_found_version)"
+    exit 0
+fi
+
 if craft_recall; then
     # Not exec'd: a broken remembered interpreter must not fail every hook for
     # a day, so a failure empties the entry and the next hook searches again.
-    "$craft_found" "$@" || { : > "$craft_memo" 2>/dev/null || true; exit $?; }
+    # The interpreter's exit code must survive that cleanup: the hook manifest
+    # sets `onFailure: block`, and a swallowed code would let a failed redaction
+    # through as if it had succeeded.
+    "$craft_found" "$@" || { rc=$?; : > "$craft_memo" 2>/dev/null || true; exit "$rc"; }
     exit $?
 fi
 
 # 1. Explicit override.
 if [ -n "${CRAFT_NODE_BIN:-}" ]; then
     craft_try "$CRAFT_NODE_BIN"
-    [ -n "$craft_found" ] || echo "craft-node: CRAFT_NODE_BIN=$CRAFT_NODE_BIN did not pass the probe" >&2
+    if [ -z "$craft_found" ]; then
+        # Name the reason the override was rejected: an operator who set
+        # CRAFT_NODE_BIN needs to know the interpreter's version, not just that
+        # some probe failed.
+        echo "craft-node: CRAFT_NODE_BIN=$CRAFT_NODE_BIN did not pass the probe (${craft_failed:-no detail})" >&2
+    fi
 fi
 
 # 2. Whatever `node` resolves to on this PATH — usually right, and one probe.
@@ -156,7 +209,8 @@ if [ -z "$craft_found" ]; then
         "/c/Program Files/nodejs/node.exe" \
         "/usr/local/bin/node" "/opt/homebrew/bin/node" "/usr/bin/node"
     do
-        case "$candidate" in *USERPROFILE|*APPDATA|*LOCALAPPDATA) continue ;; esac
+        # The candidate is already expanded, so there is nothing to filter on
+        # variable names here; an empty expansion simply fails the file test.
         [ -f "$candidate" ] && craft_try "$candidate"
         [ -n "$craft_found" ] && break
     done

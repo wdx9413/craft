@@ -9,7 +9,7 @@
  * environment always wins over the file.
  *
  * Usage:
- *   node --import ./scripts/dev/load-env.ts --experimental-strip-types capability/craft-eval/suite.ts
+ *   node --import ./scripts/dev/load-env.ts --experimental-strip-types eval-conformance/suite.ts
  */
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";

@@ -22,7 +22,7 @@ Last verified: 2026-12-06
 | # | 现象 | 证据 |
 |---|---|---|
 | D | 内核直接摸能力包内部 | 48 个 `core/` 文件、62 个不同深层子路径 |
-| E | 评测器依赖被测对象的实现 | `craft-eval/src/suite.ts:16-25` |
+| E | 评测器依赖被测对象的实现 | 已修复：一致性套件搬入 `craft/eval-conformance/`，`craft-eval/src` 对 `@craft/capability-*` 的 import 归零 |
 | F | 公共包存在运行时反向边 | `craft-common-log/src/cost-ledger.ts:3` 是 value import |
 
 ## 二、证据
@@ -81,7 +81,9 @@ Last verified: 2026-12-06
 
 ### E. 评测器依赖被测实现
 
-`craft-eval/src/suite.ts:16-25` 直接 import `KnowledgeContribution`、`KnowledgeRelationKernel`、`ExperienceContribution`、`ExperienceLedgerKernel`、`memoryDecayWeight`、`Sanitizer`、`TokenVault`。评测器依赖被测对象的内部实现，会让"独立评测"这件事在结构上不成立。
+**已修复**。`craft-eval/src/suite.ts:16-25` 曾直接 import `KnowledgeContribution`、`KnowledgeRelationKernel`、`ExperienceContribution`、`ExperienceLedgerKernel`、`memoryDecayWeight`、`Sanitizer`、`TokenVault`。一致性套件已搬入 `craft/eval-conformance/`（所有者持有被测实现），`craft-eval` 只保留通用引擎并通过 package `exports` 暴露给 `craft`；`craft-eval/src` 对 `@craft/capability-*` 的 import 归零。
+
+剩余一步：把套件中直接调用能力实现的位置改为 `SubjectAdapter.observe` 注入，使"评测器不认识被测实现"在调用层面也成立。这需要 `craft` 侧先补齐 `KnowledgeRelationKernel` 的 `neighbors`/`retract` 等操作。
 
 ### F. 公共包的运行时反向边
 

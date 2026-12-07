@@ -8,9 +8,12 @@ import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { buildUsageReport, readHostLogs, resolveHostLogRoots, USAGE_REPORT_SCHEMA } from "@craft/capability-usage";
 import type { HostName } from "@craft/capability-usage";
+import { CRAFT_RELEASE_VERSION } from "../core/version.ts";
 
 const SERVER_NAME = "craft-usage";
-const SERVER_VERSION = "0.1.1";
+// The version a Host records for this MCP server must be the release the
+// payload was built from; a literal here silently drifts from the manifest.
+const SERVER_VERSION = CRAFT_RELEASE_VERSION;
 const TOOL_NAMES = new Set(["craft_usage_host_report", "craft_usage_host_plugin", "craft_usage_host_instructions"]);
 
 interface ReportArgs {

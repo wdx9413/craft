@@ -147,7 +147,16 @@ _Avoid_: Outcome、验收
 **Outcome**：一个 Trial 的终态结论，基于已经记录的事实形成。Host 完成、领域验收通过和 Outcome 是不同层次的事实。
 _Avoid_: 模型自述、Receipt
 
+**Verified Outcome**：Outcome 的一种终态，必须由外部 verifier 实际运行测试或验证命令并产生 confirmed program receipt，且带 Artifact/Evidence 与通过的 Acceptance Gate；`craft_learning_cycle_finalize` 要求 `verified: true`。模型摘要、Host 完成文本和未过闸门的 Outcome 都不是 Verified Outcome。
+_Avoid_: 把 Host 完成当验收、把模型自述当独立证据
+
 ## 能力与上下文
+
+**CraftCapability**：进程内的能力契约，由五个契约字段组成：`register`（装配哪些内核）、`owns`（真实实现哪些工具）、`contributes`（对上下文的贡献）、`hooks`（挂哪些阶段）、`product`（对应的有界 MCP 产品名）。“五个成员”只用于 Context 的 history/knowledge/memory/experience/state；CraftCapability 的对应说法是“五个契约字段”。契约定义见 `docs/technical/modules/capability-protocol.md`，代码在 `craft-common-base/capability-protocol`，`core/capability-protocol.ts` 是兼容再导出。
+_Avoid_: 把 Capability Asset/Kit 当 CraftCapability、把“五个成员”用于能力契约
+
+**CapabilityPack / ProductPack / ProductDescriptor**：CapabilityPack 是导出 `CraftCapability` 描述符的能力包；ProductPack 是安装/分发单元（插件、skill-pack、standalone MCP）；ProductDescriptor 是产品目录的唯一描述符，所有发布表由它派生（ADR-0052）。`ProductDescriptor` 的权威类型在 `craft-common-base/product-descriptor`。`craft-context` 同时是能力包、插件和产品入口，必须按语境区分。
+_Avoid_: 把 usage/datasec 等 ProductPack 称能力包、每个产品维护一张独立硬编码表
 
 **Capability Source**：被用户挂载、扫描或登记的能力来源。它回答内容从哪里来，不代表内容已经可用或可信。
 _Avoid_: Capability Asset、Connector
@@ -203,8 +212,8 @@ _Avoid_: 第二套真相、只存在于数据库的正文、把镜像当治理�
 **Concept**：Knowledge、Memory 与 Experience 共用的记录类型，由版本化 Evolution Ontology 定义；当前基线为六类：事实、规则、决定、术语、偏好、程序。新增概念或重新解释须经本体版本与 Evaluation Contract；历史分类按对应版本解释，不静默改写。每条记录必须能独立读懂，并说清自己属于哪一类。
 _Avoid_: 封闭六类型、标签、任意自定义类型、静默重分类
 
-**Context Resolution Receipt**：一次向 Host 提供受限上下文的内容无关回执，固定选中的知识/记忆版本、选择理由和预算。它不保存重复正文，不授予执行权。
-_Avoid_: Prompt、Activation Profile
+**Context Resolution Receipt**：一次向 Host 提供受限上下文的内容无关回执，固定选中的知识/记忆版本、选择理由和预算。它不保存重复正文，不授予执行权。**Context Receipt** 是它的别名；成员范围以本条为准（知识/记忆版本，GLOSSARY 中提到的 Experience 是补充语境，不改变本条权威范围）。
+_Avoid_: Prompt、Activation Profile、把别名当另一类回执
 
 **Scope Envelope**：认知记录的可见性与归属边界。语义上区分归属 custody、受众 audience、用途 purpose、留存 retention 与可选 tenant；它不是简单 scope 层级，也不是 ACL 的替代实现，个人、项目、团队和组织资料不能因名称相似自动互相提升或合并。
 _Avoid_: 简单 scope 层级、ACL 替代实现、全局默认、路径即团队身份、从模型文本推断身份、把投影字段缺失当成语义不存在

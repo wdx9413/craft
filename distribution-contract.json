@@ -1,33 +1,29 @@
 {
-  "version": "0.21.14",
+  "version": "0.25.0",
   "products": [
     {
       "name": "craft-context",
       "surface": "component-context-agent",
       "hook_member": "context",
-      "category": "Developer Tools",
-      "version": "0.22.12"
+      "category": "Developer Tools"
     },
     {
       "name": "craft-datasec",
       "surface": "standalone-hooks",
       "hook_member": null,
-      "category": "Developer Tools",
-      "version": "0.2.3"
+      "category": "Developer Tools"
     },
     {
       "name": "craft-usage",
       "surface": "standalone-mcp",
       "hook_member": null,
-      "category": "Developer Tools",
-      "version": "0.1.2"
+      "category": "Developer Tools"
     },
     {
       "name": "craft-super-code",
       "surface": "skill-pack",
       "hook_member": null,
       "category": "Developer Tools",
-      "version": "0.4.0",
       "source_only": true
     }
   ]

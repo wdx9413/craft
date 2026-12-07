@@ -1,6 +1,6 @@
 # Capability 扩展协议：进程内的能力契约
 
-> 状态：`src/capability-protocol.ts` 已实现并有 100% 分支覆盖测试；`capability/craft-experience` 与 `capability/craft-knowledge` 是两个完整形态的能力包，`craft-memory` 尚未成为能力包（原因见末节）。基线 v0.12.33。
+> 状态：`CraftCapability` 契约在 `craft-common-base/capability-protocol`，`core/capability-protocol.ts` 是兼容再导出；实现有 100% 分支覆盖测试。`craft-experience`、`craft-knowledge`、`craft-memory` 现均为能力包，`craft/core/capability-catalog.ts` 已装配五个能力。基线 v0.12.33。
 
 ## 为什么需要它：MCP 是对外协议，不是内部协议
 
@@ -32,7 +32,7 @@ Craft 通过 MCP 触达外部宿主，这是对的：稳定的产品名、有界
 - **删掉一个能力，`require` 报出它欠下的内核名**（`kernel is not registered: experience.ledger`），而不是留下 `undefined` 属性。这是整个契约存在的理由。
 - **能力无法顶替环境**：声明 `core.store` 会与核心条目冲突并以 `kernel already registered: core.store` 失败，而不是"后注册者胜"。
 
-`src/capability-catalog.ts` 是核心**唯一**点名能力的地方，且只点描述符、不点内核。它是静态清单而不是目录扫描：扫描会让"装配出哪个 Craft"取决于运行时的文件系统，于是打包产物、bundle 插件和 checkout 可能各自装出不同的 Craft 而没有 diff 可看。
+`core/capability-catalog.ts` 是核心**唯一**点名能力的地方，且只点描述符、不点内核。它是静态清单而不是目录扫描：扫描会让"装配出哪个 Craft"取决于运行时的文件系统，于是打包产物、bundle 插件和 checkout 可能各自装出不同的 Craft 而没有 diff 可看。
 
 ## 归属（`owns`）不是投影（`component-*`）
 

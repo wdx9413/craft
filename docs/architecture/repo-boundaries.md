@@ -123,7 +123,7 @@ flowchart TD
 
 ## 评测器与被测对象的边界
 
-`craft-eval` 是**评测引擎**，不是 Craft 的一致性套件宿主。规则：评测引擎不得 import 任何 `@craft/capability-*` 的具体实现；被测对象由它的所有者（`craft`）以 npm 包装配，作为 subject/端口交给引擎。今天这条规则被 `craft-eval/src/suite.ts:16-25` 破坏——它直接 import 九个能力实现符号，使"独立评测"在结构上不成立。
+`craft-eval` 是**评测引擎**，不是 Craft 的一致性套件宿主。规则：评测引擎不得 import 任何 `@craft/capability-*` 的具体实现；被测对象由它的所有者（`craft`）以 npm 包装配，作为 subject/端口交给引擎。这条规则曾被 `craft-eval/src/suite.ts:16-25` 破坏——它直接 import 九个能力实现符号，使"独立评测"在结构上不成立。**已修复**：一致性套件搬入 `craft/eval-conformance/`，`craft-eval/src` 对 `@craft/capability-*` 的 import 归零，`craft-eval` 的 `@craft/*` 运行时依赖已清空。
 
 修法与顺序见 [ADR-0051](../adr/0051-evaluator-imports-no-subject-implementation.md)：把 Craft 专属套件（`suite.ts`、`eval-cases.ts`、`craft-service-shim.ts`、`craft-service-interface.ts`）搬进 `craft` 作为 conformance pack，`craft-eval` 只留通用引擎。可检查后果：`craft-eval/src` 不再出现 `@craft/capability-*`，`audit:package-graph` 对 `craft-eval` 的能力依赖边归零；幻影依赖 `craft-common-log`（声明了但 0 处导入）一并删除。
 

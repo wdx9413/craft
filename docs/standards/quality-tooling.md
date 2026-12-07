@@ -21,11 +21,14 @@ Last verified: 2026-12-06
 | CI | 模板（未启用） | 无 | 无 | 无 | 无 | 无 |
 
 ## 已创建但未启用的文件
-
 以下文件已经写进仓库，但**不是生效的门禁**。启用条件写在每个文件头部。
 
 | 文件 | 状态 | 启用条件 |
 |---|---|---|
+| `craft/scripts/ci/audit-monolith-budget.ts` | 已接入 `test` 链 | — |
+| `craft/scripts/coverage/check-coverage-inventory.ts`（`audit:coverage-inventory`） | 门禁机制已可证伪，但**未接入 `test` 链** | 补齐 120 个 `new_missing` 生产文件的 gate 归属（`craft-common-store-local` 之外的剩余缺口） |
+| `craft/scripts/coverage/coverage-gates.ts --full` | 机制已可证伪（git 扫描失败、空文件列表、空 production 分母均失败），但**未接入默认链** | 201 个覆盖组的全量运行耗时超过十分钟，需先分层门禁 |
+| `craft-common/scripts/coverage-inventory.py`（`test:coverage:inventory`） | 门禁机制已可证伪；`craft-common-base` / `craft-common-log` / `craft-common-ontology` 已完整，`craft-common-store-local` 仍有历史缺口 | 补齐 `craft-common-store-local` 的 8 个文件覆盖后并入默认链 |
 | `craft/.github/workflows/ci.yml` | `workflow_dispatch`，手动触发 | Craft 包发布到 CI 可达的 registry，或配置镜像 |
 | `craft/biome.json` | 配置存在，未安装 `@biomejs/biome`，未接入 CI | 先在本地跑通 `biome check` 并处理存量告警 |
 | `craft/.github/CODEOWNERS` | 占位 owner | 替换为真实团队 handle |

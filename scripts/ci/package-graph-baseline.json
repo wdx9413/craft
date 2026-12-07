@@ -198,10 +198,5 @@
     "count": 1,
     "reason": "Declared in craft-context/package.json, imported by zero source files. Step 5 deletes the declaration; until then it distorts publish order and version checks.",
     "files": []
-  },
-  "phantom-dependency|craft-eval|craft-common-log": {
-    "count": 1,
-    "reason": "Declared in craft-eval/package.json, imported by zero source files. Likely left over from an earlier telemetry path. Delete in step 6 together with the craft-eval decoupling.",
-    "files": []
   }
 }

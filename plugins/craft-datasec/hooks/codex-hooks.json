@@ -7,7 +7,7 @@
           {
             "type": "command",
             "command": "bash \"${PLUGIN_ROOT}/hooks/craft-node.sh\" \"${PLUGIN_ROOT}/dist/hook.mjs\" codex PreToolUse",
-            "timeout": 10
+            "timeout": 30
           }
         ]
       }
@@ -19,7 +19,7 @@
           {
             "type": "command",
             "command": "bash \"${PLUGIN_ROOT}/hooks/craft-node.sh\" \"${PLUGIN_ROOT}/dist/hook.mjs\" codex PostToolUse",
-            "timeout": 10
+            "timeout": 30
           }
         ]
       }
@@ -30,7 +30,7 @@
           {
             "type": "command",
             "command": "bash \"${PLUGIN_ROOT}/hooks/craft-node.sh\" \"${PLUGIN_ROOT}/dist/hook.mjs\" codex SessionEnd",
-            "timeout": 3
+            "timeout": 15
           }
         ]
       }

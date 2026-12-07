@@ -7,6 +7,7 @@ const root = resolve(import.meta.dirname, "../..");
 const args = process.argv.slice(2);
 if (args.some(arg => arg !== "--check")) throw new Error("Usage: audit:coverage-inventory [--check]");
 const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"], { cwd: root, encoding: "utf8" }).split("\0").filter(Boolean);
+if (files.length === 0) throw new Error("coverage inventory: git returned no files; an empty scan cannot be a clean gate");
 const manifest = JSON.parse(readFileSync(resolve(root, "tests/coverage-gates.json"), "utf8"));
 const baseline = JSON.parse(readFileSync(resolve(root, "tests/coverage-inventory-baseline.json"), "utf8")) as string[];
 const typeOnlySources = Object.fromEntries((manifest.type_only ?? []).map((path: string) => [path, readFileSync(resolve(root, path), "utf8")]));

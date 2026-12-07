@@ -180,8 +180,8 @@ test("owned retention child refuses to use a runtime store when Context authorit
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test("owned retention child uses Context authority for a missing project's lifecycle", async t => {
-  if (!("setProjectLifecycleSource" in CraftStore.prototype)) { t.skip("requires the updated local store source"); return; }
+test("owned retention child uses Context authority for a missing project's lifecycle", async () => {
+  assert.ok("setProjectLifecycleSource" in CraftStore.prototype, "the local store must expose project lifecycle authority; a missing API is a regression, not a skip");
   const root = await mkdtemp(join(tmpdir(), "craft-trace-child-owned-"));
   const env = { CRAFT_DATA_DIR: join(root, "data"), CRAFT_CONTEXT_MEMBERS: "" };
   const project = join(root, "project"); await mkdir(project);

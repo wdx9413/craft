@@ -7,7 +7,7 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/craft-node.sh\" \"${CLAUDE_PLUGIN_ROOT}/dist/hook.mjs\" claude PreToolUse",
-            "timeout": 10,
+            "timeout": 30,
             "onFailure": "block"
           }
         ]
@@ -20,7 +20,7 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/craft-node.sh\" \"${CLAUDE_PLUGIN_ROOT}/dist/hook.mjs\" claude PostToolUse",
-            "timeout": 10,
+            "timeout": 30,
             "onFailure": "block"
           }
         ]
@@ -32,7 +32,7 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/craft-node.sh\" \"${CLAUDE_PLUGIN_ROOT}/dist/hook.mjs\" claude SessionEnd",
-            "timeout": 5
+            "timeout": 15
           }
         ]
       }

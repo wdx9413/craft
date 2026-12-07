@@ -61,6 +61,11 @@ credentials.yaml
 credentials.yml
 *.lcov
 
+# Command output logs are local diagnostics. The marketplace's source
+# provenance snapshots every Git-visible file, untracked ones included, so a
+# stray log would change the published digest and fail the release check.
+*.log
+
 # Local engineering-skill tracker (setup-matt-pocock-skills writes issues here).
 # Specs/tickets are per-user work state, not release artifacts.
 .scratch/

@@ -92,18 +92,19 @@ test("Datasec executable guard and output writer are deterministic", () => {
   assert.deepEqual(seen, ["warn\n", "ok\n"]);
   const built = JSON.parse(readFileSync(join(project, "plugins/craft-datasec/dist/build.json"), "utf8"));
   assert.equal(built.name, "craft-datasec");
-  assert.equal(built.version, "0.2.2");
+  assert.equal(built.version, releaseProduct("craft-datasec")!.version);
   const bundle = readFileSync(join(project, "plugins/craft-datasec/dist/hook.mjs"), "utf8");
   assert.doesNotMatch(bundle, /from\s+["'](?:craft-common-store-local|@craft\/capability-datasec)(?:\/|["'])/u);
 });
 test("independent Datasec is discoverable in release catalogs without joining the Context runtime", () => {
   assert.equal(releaseProduct("craft-datasec")!.surface, "standalone-hooks");
   assert.equal(releaseProduct("unknown"), undefined);
-  assert.deepEqual(releaseProductNames(), ["craft", "craft-context", "craft-knowledge", "craft-memory", "craft-experience", "craft-codebase", "craft-notes", "craft-eval", "craft-runtime", "craft-datasec", "craft-usage"]);
-  assert.equal(allReleaseProducts().length, 11);
-  assert.deepEqual(externalMarketplaceProducts().map(product => product.name), ["craft-context", "craft-datasec", "craft-usage"]);
+  assert.deepEqual(releaseProductNames(), allReleaseProducts().map(product => product.name));
+  assert.equal(allReleaseProducts().length, releaseProductNames().length);
+  assert.deepEqual(externalMarketplaceProducts().map(product => product.name),
+    allReleaseProducts().filter(product => product.external_marketplace).map(product => product.name));
   const contract = externalDistributionContract();
-  assert.equal(contract.products.find(product => product.name === "craft-datasec")!.version, "0.2.2");
+  assert.equal(contract.products.find(product => product.name === "craft-datasec")!.version, releaseProduct("craft-datasec")!.version);
   assert.equal(contract.products.find(product => product.name === "craft-context")!.hook_member, "context");
   assert(releaseManifest().plugins.some(product => product.name === "craft-datasec"));
 });

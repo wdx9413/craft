@@ -188,11 +188,11 @@ The standalone evaluation layer for Craft capabilities, separate from the shadow
 _Avoid_: craft-experience internal gates, component-internal validation, unit coverage
 
 **Context Receipt**:
-A content-independent receipt issued by Context Resolution, fixing the selected Knowledge/Memory/Experience versions, selection reason, and budget. It does not preserve repeated body text or grant execution authority; it is historical evidence, not permanent access permission.
+A content-independent receipt issued by Context Resolution, fixing the selected Knowledge/Memory/Experience versions, selection reason, and budget. It does not preserve repeated body text or grant execution authority; it is historical evidence, not permanent access permission. Alias of `Context Resolution Receipt`; `CONTEXT.md` is authoritative for the member scope.
 _Avoid_: Prompt, Activation Profile, full context
 
 **Verified Outcome**:
-The terminal result of a task, established by an external verifier actually running tests or verification commands and producing a confirmed program receipt. `craft_learning_cycle_finalize` requires `verified: true`; a model summary or Host completion text is not a Verified Outcome.
+The terminal result of a task, established by an external verifier actually running tests or verification commands and producing a confirmed program receipt. `craft_learning_cycle_finalize` requires `verified: true`; a model summary or Host completion text is not a Verified Outcome. `CONTEXT.md` is authoritative; this English entry is a historical anchor.
 _Avoid_: Host completion, model confidence, test command alone
 
 **External Verifier**:

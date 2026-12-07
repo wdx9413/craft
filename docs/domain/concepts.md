@@ -10,6 +10,9 @@ Last verified: 2026-12-06
 | 概念 | 定义位置 | 代码落点 | 归属仓库 | 禁用说法 |
 |---|---|---|---|---|
 | Capability Source / Asset / Kit / Activation | `CONTEXT.md` | `craft-common-base` 协议 + `craft` 治理 | craft-common / craft | “插件就是能力” |
+| CraftCapability（五个契约字段） | `CONTEXT.md` | `craft-common-base/capability-protocol` | craft-common / craft-capability | 把“五个成员”（Context）用于能力契约 |
+| CapabilityPack / ProductPack / ProductDescriptor | `CONTEXT.md`、ADR-0052 | `craft-common-base/product-descriptor` + `craft/core/release-catalog.ts` | craft-common / craft | 把 usage/datasec 称能力包、多张硬编码产品表 |
+| Verified Outcome | `CONTEXT.md` | `craft` learning cycle finalize | craft | 把 Host 完成当验收 |
 | Context（五成员） | `CONTEXT.md`、`docs/technical/modules/context-members.md` | `craft` context resolution | craft | “上下文就是记忆” |
 | Knowledge | `CONTEXT.md` | `@craft/capability-knowledge` | craft-capability | 与 Memory/Experience 混用 |
 | Memory | `CONTEXT.md` | `@craft/capability-memory` | craft-capability | 把每条对话都当记忆 |

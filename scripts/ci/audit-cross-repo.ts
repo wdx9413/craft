@@ -17,6 +17,10 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 
 const REPOS = ["craft", "craft-common", "craft-capability", "craft-workbench", "craft-eval", "craft-marketplace"];
+/** Required manifests per repository; an absent required manifest is a violation, not a skip. */
+const REQUIRED_MANIFESTS: Record<string, string[]> = Object.fromEntries(
+  REPOS.map((repo) => [repo, repo === "craft-marketplace" ? ["release.json"] : ["package.json"]]),
+);
 const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "target", "coverage", ".craft_data", "vendor", "legacy", "gen", "resources"]);
 const SOURCE_FILE = /\.(?:ts|tsx|js|mjs|cjs)$/u;
 
@@ -41,14 +45,28 @@ function walk(dir: string, out: string[] = []): string[] {
 type Finding = { kind: string; repo: string; file: string; detail: string };
 const findings: Finding[] = [];
 const add = (kind: string, repo: string, file: string, detail: string) => findings.push({ kind, repo, file: relative(repoRoot, file).split("\\").join("/"), detail });
+const scannedFiles: Record<string, number> = Object.fromEntries(REPOS.map((repo) => [repo, 0]));
+
+if (!existsSync(repoRoot)) {
+  add("root-missing", "-", repoRoot, `boundary root does not exist: ${repoRoot}`);
+}
 
 const IMPORT = /(?:from\s*|import\s*\(\s*|require\s*\(\s*)(["'])(\.[^"']+)\1/gu;
 const URL_MAP = /new\s+URL\(\s*(["'])(\.[^"']+)\1\s*,\s*import\.meta\.url\s*\)/gu;
 
 for (const repo of REPOS) {
-  for (const file of walk(resolve(repoRoot, repo))) {
+  const repoDir = resolve(repoRoot, repo);
+  if (!existsSync(repoDir)) {
+    add("repo-missing", repo, repoDir, "repository directory is missing; a skipped scan is not a clean audit");
+    continue;
+  }
+  for (const file of walk(repoDir)) {
     let text;
-    try { text = readFileSync(file, "utf8"); } catch { continue; }
+    try { text = readFileSync(file, "utf8"); } catch (error) {
+      add("read-failure", repo, file, `cannot read source file: ${String(error)}`);
+      continue;
+    }
+    scannedFiles[repo] = (scannedFiles[repo] ?? 0) + 1;
 
     for (const pattern of [IMPORT, URL_MAP]) {
       for (const match of text.matchAll(pattern)) {
@@ -60,8 +78,13 @@ for (const repo of REPOS) {
     }
   }
 
-  const manifestPath = resolve(repoRoot, repo, "package.json");
-  if (existsSync(manifestPath)) {
+  for (const manifestName of REQUIRED_MANIFESTS[repo] ?? []) {
+    const manifestPath = resolve(repoDir, manifestName);
+    if (!existsSync(manifestPath)) {
+      add("manifest-missing", repo, manifestPath, `${manifestName} is required; a skipped manifest is not a clean audit`);
+      continue;
+    }
+    if (manifestName !== "package.json") continue;
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
     for (const field of ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]) {
       for (const [name, spec] of Object.entries(manifest[field] ?? {})) {
@@ -70,10 +93,14 @@ for (const repo of REPOS) {
     }
   }
 
-  const workspacePath = resolve(repoRoot, repo, "pnpm-workspace.yaml");
+  const workspacePath = resolve(repoDir, "pnpm-workspace.yaml");
   if (existsSync(workspacePath)) {
     const text = readFileSync(workspacePath, "utf8");
     if (/linkWorkspacePackages:\s*true/u.test(text)) add("workspace-linking", repo, workspacePath, "linkWorkspacePackages must stay false");
+  }
+
+  if ((scannedFiles[repo] ?? 0) === 0) {
+    add("empty-scan", repo, repoDir, "no source files scanned; a zero-file audit cannot be clean");
   }
 }
 
@@ -82,5 +109,6 @@ if (findings.length) {
   console.error(`cross-repo audit: ${findings.length} violation(s)`);
   process.exitCode = 1;
 } else {
-  console.log("cross-repo audit: clean (0 violations across 6 repositories)");
+  const counts = REPOS.map((repo) => `${repo}=${scannedFiles[repo]}`).join(" ");
+  console.log(`cross-repo audit: clean (0 violations across ${REPOS.length} repositories; scanned ${counts})`);
 }
