@@ -3,8 +3,10 @@ import test from "node:test";
 import {
   applyOutcome,
   approve,
+  cancelRun,
   normalizeGraph,
   readyNodes,
+  resumeRun,
   startRun,
   type WorkflowGraph,
 } from "craft-common-base/workflow-graph";
@@ -60,10 +62,9 @@ test("after the build passes, the human gate parks the run until approved", () =
 test("a cancelled checkpoint never resumes as running", () => {
   const graph = sdlcLoopGraph();
   const state = startRun(graph, "sdlc-cancel");
-  const cancelled = { ...state, status: "cancelled" as const };
-  const resumed = (() => {
-    // resumeRun is imported below; call it through the same module surface.
-    return applyOutcome(graph, { ...cancelled, statuses: { ...cancelled.statuses } }, "build", { status: "passed" });
-  })();
-  assert.notEqual(resumed.status, "cancelled");
+  const cancelled = cancelRun(graph, state);
+  const resumed = resumeRun(graph, cancelled);
+  assert.equal(resumed.status, "cancelled");
+  assert.equal(resumed.terminal?.kind, "cancelled");
+  assert.throws(() => applyOutcome(graph, resumed, "build", { status: "passed" }), /cannot be advanced/u);
 });
