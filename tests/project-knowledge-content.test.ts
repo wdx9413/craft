@@ -71,7 +71,9 @@ test("project Knowledge directory resolution validates scope, aliases, and pinne
     const content = store.contentStore.writeSync({ kind: "knowledge", record_id: "claim-demo", version: 1, scope: "project:demo",
       status: "candidate", sensitivity: "internal", source_id: "test", title: "项目知识测试", body: "项目知识测试正文" });
     assert.equal(dirname(content.path), directory);
-    assert.equal(existsSync(join(root, ".craft_data")), false);
+    // The project's own .craft_data is the current layout; the legacy
+    // data-root projects/ tree must not be created.
+    assert.equal(existsSync(join(store.paths.root, "projects")), false);
     const legacyDirectory = join(root, ".craft_data", "knowledge", "md");
     await mkdir(legacyDirectory, { recursive: true });
     assert.equal(projectKnowledgeContentDirectory(store, "project:demo", { reference_path: join(legacyDirectory, "old.md") }),
@@ -118,7 +120,7 @@ test("project Knowledge directory creation rejects files and symlinked capabilit
     assert.throws(() => projectKnowledgeContentDirectory(store, "project:file"), /directory/u);
 
     service.scopeAliasBind({ scope_kind: "project", scope_id: "project:link", alias_kind: "path", alias: symlinkRoot });
-    await linkDirectory(external, join(store.paths.root, "projects"));
+    await linkDirectory(external, join(symlinkRoot, ".craft_data"));
     assert.throws(() => projectKnowledgeContentDirectory(store, "project:link"), /regular directories/u);
     assert.throws(() => projectKnowledgeContentDirectory(store, "project:link", { create: true }), /regular directories/u);
     assert.equal(existsSync(join(external, "knowledge")), false);

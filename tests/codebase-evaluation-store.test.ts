@@ -20,7 +20,9 @@ test("evaluation reports persist as immutable JSON in the project's Codebase dat
     const first = persistCodebaseEvaluation(root, { evaluation_pass: true, cases: 4 }, paths);
     const second = persistCodebaseEvaluation(root, { evaluation_pass: false, cases: 5 }, paths);
     assert.equal(first.startsWith(join(projectStorageDirectory(paths, root), "codebase", "evaluations")), true);
-    assert.equal(lstatSync(join(root, ".craft_data"), { throwIfNoEntry: false }), undefined);
+    // Storage lives in the project's own .craft_data; the legacy data-root
+    // projects/ tree must not be created.
+    assert.equal(lstatSync(join(paths.root, "projects"), { throwIfNoEntry: false }), undefined);
     assert.deepEqual(JSON.parse(readFileSync(first, "utf8")), { evaluation_pass: true, cases: 4 });
     assert.deepEqual(JSON.parse(readFileSync(second, "utf8")), { evaluation_pass: false, cases: 5 });
     assert.notEqual(first, second);
@@ -35,9 +37,9 @@ test("evaluation reports reject symlinked and non-directory Craft data paths", (
     const paths = fixturePaths(root);
     const external = join(root, "external");
     mkdirSync(external);
-    linkDirectorySync(external, join(paths.root, "projects"));
+    linkDirectorySync(external, join(root, ".craft_data"));
     assert.throws(() => persistCodebaseEvaluation(root, {}, paths), /regular directories/);
-    unlinkSync(join(paths.root, "projects"));
+    unlinkSync(join(root, ".craft_data"));
 
     const fileRoot = join(root, "file-root");
     mkdirSync(fileRoot);

@@ -50,18 +50,18 @@ test("Experience owner migration CLI previews Context aliases and moves legacy p
     const recheck = run([]); assert.equal(recheck.status, 0, recheck.stderr); assert.equal(JSON.parse(recheck.stdout).eligible.length, 0);
     for (const [name, fragment] of [["experience", "/experience/publication.db"], ["snapshot-context", "craft-experience-owner-preflight-"]] as const) {
       const inject = join(root, `${name}-inject.mjs`);
-      writeFileSync(inject, `import fs from "node:fs"; import {syncBuiltinESMExports} from "node:module"; const original=fs.lstatSync; let count=0; fs.lstatSync=function(path,...rest){const result=original.call(this,path,...rest); if(String(path).includes(${JSON.stringify(fragment)}) && String(path).endsWith("publication.db") && ++count===2) return Object.assign(result,{ino:Number(result.ino)+1}); return result}; syncBuiltinESMExports();`);
-      const failed = spawnSync(process.execPath, ["--experimental-strip-types", "--import", inject, script, `--data-root=${root}`], { encoding: "utf8" });
+      writeFileSync(inject, `import fs from "node:fs"; import {syncBuiltinESMExports} from "node:module"; const original=fs.lstatSync; let count=0; fs.lstatSync=function(path,...rest){const result=original.call(this,path,...rest); if(String(path).split(String.fromCharCode(92)).join("/").includes(${JSON.stringify(fragment)}) && String(path).endsWith("publication.db") && ++count===2) return Object.assign(result,{dev:Number(result.dev)+1}); return result}; syncBuiltinESMExports();`);
+      const failed = spawnSync(process.execPath, ["--experimental-strip-types", "--import", pathToFileURL(inject).href, script, `--data-root=${root}`], { encoding: "utf8" });
       assert.notEqual(failed.status, 0); assert.match(failed.stderr, /database changed during open/u);
     }
     const statInject = join(root, "record-stat-inject.mjs");
-    writeFileSync(statInject, 'import fs from "node:fs"; import {syncBuiltinESMExports} from "node:module"; const original=fs.fstatSync; fs.fstatSync=function(...args){const result=original.apply(this,args);return Object.assign(result,{ino:Number(result.ino)+1})}; syncBuiltinESMExports();');
-    const changedRecord = spawnSync(process.execPath, ["--experimental-strip-types", "--import", statInject, script, `--data-root=${root}`], { encoding: "utf8" });
+    writeFileSync(statInject, 'import fs from "node:fs"; import {syncBuiltinESMExports} from "node:module"; const original=fs.fstatSync; fs.fstatSync=function(...args){const result=original.apply(this,args);return Object.assign(result,{dev:Number(result.dev)+1})}; syncBuiltinESMExports();');
+    const changedRecord = spawnSync(process.execPath, ["--experimental-strip-types", "--import", pathToFileURL(statInject).href, script, `--data-root=${root}`], { encoding: "utf8" });
     assert.notEqual(changedRecord.status, 0); assert.match(changedRecord.stderr, /record changed during inspection/u);
     const shim = join(root, "fs-promises-shim.mjs"), inject = join(root, "copy-inject.mjs");
     writeFileSync(shim, 'export * from "node:fs/promises"; import {cp as copy,rm} from "node:fs/promises"; export async function cp(source,destination,options){await copy(source,destination,options);if(String(destination).endsWith("/records"))await rm(destination,{recursive:true,force:true})}');
     writeFileSync(inject, `import {registerHooks} from "node:module"; registerHooks({resolve(specifier,context,next){if(specifier==="node:fs/promises" && context.parentURL?.endsWith("experience-owner-storage-migration.ts"))return {url:${JSON.stringify(pathToFileURL(shim).href)},shortCircuit:true};return next(specifier,context)}});`);
-    const missingCopy = spawnSync(process.execPath, ["--experimental-strip-types", "--import", inject, script, `--data-root=${root}`], { encoding: "utf8" });
+    const missingCopy = spawnSync(process.execPath, ["--experimental-strip-types", "--import", pathToFileURL(inject).href, script, `--data-root=${root}`], { encoding: "utf8" });
     assert.notEqual(missingCopy.status, 0); assert.match(missingCopy.stderr, /snapshot changed during copying/u);
     const reopened = await new CraftStore({ ...paths, databaseDir: experienceDir, databaseFile: ownedCatalogFile(root, "experience") }).open({ ownerRecords: true, skipLegacyPartitionMigration: true });
     const aliases = await new CraftStore({ ...paths, databaseDir: contextDir, databaseFile: ownedCatalogFile(root, "context") }).open({ ownerRecords: true, skipLegacyPartitionMigration: true });
@@ -115,19 +115,30 @@ test("a competing owner writer cannot publish record files while the catalog is 
     const dbPath = ownedCatalogFile(root, "experience");
     const owner = await new CraftStore({ ...paths, databaseDir: directory, databaseFile: dbPath }).open({ ownerRecords: true, skipLegacyPartitionMigration: true });
     owner.create("experience_replay_candidate", "seed", { status: "pending" }); owner.close();
-    const pathsUrl = new URL("craft-common-store-local/paths", import.meta.url).href;
-    const storeUrl = new URL("craft-common-store-local/store", import.meta.url).href;
+    const pathsUrl = import.meta.resolve("craft-common-store-local/paths");
+    const storeUrl = import.meta.resolve("craft-common-store-local/store");
     const code = `const {CraftStore}=await import(${JSON.stringify(storeUrl)});const {craftPaths}=await import(${JSON.stringify(pathsUrl)});const root=process.argv[1], paths=craftPaths(root),store=await new CraftStore({...paths,databaseDir:root+"/experience",databaseFile:root+"/experience/publication.db"}).open({ownerRecords:true,skipLegacyPartitionMigration:true});console.log("READY");process.stdin.once("data",()=>{try{store.create("experience_replay_candidate","new-record",{status:"pending"});console.log("WRITTEN")}catch{console.log("BLOCKED")}finally{store.close()}});`;
     const child = spawn(process.execPath, ["--experimental-strip-types", "--input-type=module", "-e", code, root], { stdio: ["pipe", "pipe", "pipe"] });
     let output = "";
     child.stdout.on("data", chunk => { output += String(chunk); });
-    while (!output.includes("READY")) await once(child.stdout, "data");
+    // Poll the buffer instead of awaiting the next "data" event: READY can
+    // arrive in the same chunk the previous listener consumed, and a waiter
+    // registered afterwards would block forever. The deadline keeps a child
+    // that never starts from hanging the whole suite.
+    const readyDeadline = Date.now() + 30_000;
+    while (!output.includes("READY")) {
+      if (Date.now() > readyDeadline) throw new Error(`owner writer did not report READY: ${output}`);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
     const list = (directoryPath: string): string[] => readdirSync(directoryPath, { withFileTypes: true }).flatMap(entry => entry.isDirectory() ? list(join(directoryPath, entry.name)) : [join(directoryPath, entry.name)]);
     const records = join(directory, "records"), before = list(records).sort();
     const lock = new DatabaseSync(dbPath);
     try {
       lock.exec("PRAGMA busy_timeout=0; BEGIN IMMEDIATE"); child.stdin.end("go");
-      const [exit] = await once(child, "exit");
+      const [exit] = await Promise.race([
+        once(child, "exit") as Promise<[number | null]>,
+        new Promise<[number | null]>((resolve) => setTimeout(() => { child.kill(); resolve([-1]); }, 60_000)),
+      ]);
       assert.equal(exit, 0); assert.match(output, /BLOCKED/u); assert.deepEqual(list(records).sort(), before);
     } finally { lock.exec("ROLLBACK"); lock.close(); }
   } finally { rmSync(root, { recursive: true, force: true }); }

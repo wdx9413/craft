@@ -87,7 +87,7 @@ test("historical replay CLI composes all four learning owners without reading ar
   try {
     const rejectedAction = cli(root, ["self-evolution", "replay", "unknown"]);
     assert.notEqual(rejectedAction.status, 0);
-    assert.match(rejectedAction.stderr, /self-evolution replay requires capture, cleanup-preview, or cleanup-apply/u);
+    assert.match(rejectedAction.stderr, /self-evolution replay requires capture, preview, cleanup-preview, or cleanup-apply/u);
     const preview = cli(root, ["self-evolution", "replay", "cleanup-preview", "--run-id", "preview-fixture"]);
     assert.equal(preview.status, 0, preview.stderr);
     assert.equal(JSON.parse(preview.stdout).replay_run_id, "preview-fixture");
@@ -147,7 +147,9 @@ test("CLI storage restore reports owner archives that require external-owner rev
   const legacyRoot = join(root, "legacy"), legacyArchive = join(root, "legacy-archive"), legacyRestored = join(root, "legacy-restored");
   const memory = await openCapabilityService("memory", { CRAFT_DATA_DIR: source });
   try {
-    const captured = memory.service.memoryCaptureUserStatement({ session_id: "fixture", session_host: "codex", content: "Use focused fixture checks." });
+    // Explicit global scope: the capture kernel rejects a scope inferred from
+    // session_id alone, and this test is about storage restore, not capture.
+    const captured = memory.service.memoryCaptureUserStatement({ session_id: "fixture", session_host: "codex", scope_kind: "global", content: "Use focused fixture checks." });
     const memoryRecord = captured.memory as { content_ref: Record<string, unknown> };
     const experience = await openCapabilityService("experience", { CRAFT_DATA_DIR: source });
     let definition: Record<string, unknown>;

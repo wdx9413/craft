@@ -2,7 +2,7 @@ import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { CraftStore, JsonObject } from 'craft-common-store-local/store';
 import { stableDigest } from "./digest.ts";
-import { scopeFromKey } from "./scope-policy.ts";
+import { projectScopeIdForms, scopeFromKey } from "./scope-policy.ts";
 import { canonicalCandidatePath, ensureProjectStorageDirectory, existingProjectStorageDirectory, projectStorageDirectory } from 'craft-common-store-local/paths';
 
 export interface ProjectKnowledgeDirectoryOptions {
@@ -41,9 +41,12 @@ export function projectKnowledgeContentDirectory(store: CraftStore, scope: strin
   if (!/^project:[A-Za-z0-9_-]{1,96}$/u.test(id)) return null;
 
   let unavailable = false;
-  const aliases = store.list("scope_alias", 10_000, item => item.status === "active" && item.alias_kind === "path"
-    && (item.scope as Record<string, unknown> | undefined)?.kind === "project"
-    && (item.scope as Record<string, unknown> | undefined)?.id === id)
+  const scopeIds = projectScopeIdForms(id);
+  const aliases = store.list("scope_alias", 10_000, item => {
+    const aliasScope = item.scope as Record<string, unknown> | undefined;
+    return item.status === "active" && item.alias_kind === "path" && aliasScope?.kind === "project"
+      && typeof aliasScope.id === "string" && scopeIds.includes(aliasScope.id);
+  })
     .filter(item => typeof item.alias === "string" && isAbsolute(item.alias) && item.alias_digest === stableDigest(item.alias))
     .map(item => { try { return realpathSync(item.alias as string); } catch { unavailable = true; return ""; } })
     .filter(Boolean);

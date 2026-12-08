@@ -4,6 +4,12 @@ import { createActionHandlers } from "../core/application/actions/action-handler
 import { McpServer } from "../core/interfaces/mcp-server.ts";
 import type { CraftService } from "../core/application/craft-service.ts";
 import { PROJECT_EVOLUTION_TOOL_NAMES } from "../core/mcp/evolution-tools.ts";
+import { TOOLS } from "../core/mcp.ts";
+
+/** Any tool whose advertised schema requires a Host project binding must refuse without one. */
+const REQUIRES_PROJECT_BINDING = new Set(TOOLS
+  .filter((tool) => (tool.inputSchema.required as string[] | undefined)?.includes("project_binding"))
+  .map((tool) => tool.name));
 
 test("all neutral action bindings use the supplied application and preserve caller arguments", async () => {
   const calls: Array<{ method: string; args: unknown[] }> = [];
@@ -20,16 +26,21 @@ test("all neutral action bindings use the supplied application and preserve call
   const neutral = createActionHandlers(target);
   const memory = createActionHandlers(target, "memory");
   const supplied = { marker: "unchanged" };
-  // These bindings read the store directly instead of delegating to a service
-  // method, so "the service was called" is not the property under test for them.
+  // These bindings do not delegate to a service method — they read the store
+  // directly, validate their own action, or drive a store-backed runtime — so
+  // "the service was called" is not the property under test for them.
   const STORE_DIRECT = new Set(["craft_capability_iteration_plan", "craft_context_usage_statusline", "craft_lsp_readiness",
-    "craft_self_evolution_activation", "craft_self_evolution_use"]);
+    "craft_self_evolution_activation", "craft_self_evolution_use", "craft_session_closeout",
+    "craft_workflow_graph_save", "craft_workflow_graph_get", "craft_workflow_graph_start", "craft_workflow_graph_status",
+    "craft_workflow_graph_advance", "craft_workflow_graph_approve", "craft_workflow_graph_resume", "craft_workflow_graph_cancel"]);
   for (const [name, handler] of Object.entries(neutral)) {
     calls.length = 0;
     if (STORE_DIRECT.has(name)) continue;
     const args = name === "craft_memory_governance" ? { action: "tasks" } : supplied;
-    if (PROJECT_EVOLUTION_TOOL_NAMES.has(name) && !STORE_DIRECT.has(name)) {
-      assert.throws(() => handler(args), /active Host project binding|project_binding is required/u, name);
+    if ((PROJECT_EVOLUTION_TOOL_NAMES.has(name) || REQUIRES_PROJECT_BINDING.has(name)) && !STORE_DIRECT.has(name)) {
+      // The handler may reject asynchronously; await so the refusal is the
+      // assertion's, not an unhandled rejection after the test ends.
+      await assert.rejects(async () => handler(args), /active Host project binding|project_binding is required/u, name);
       assert.equal(calls.length, 0, name);
       continue;
     }

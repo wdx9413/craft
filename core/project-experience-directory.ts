@@ -2,7 +2,7 @@ import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { CraftStore } from 'craft-common-store-local/store';
 import { stableDigest } from 'craft-common-base/digest';
-import { scopeFromKey } from 'craft-common-base/scope-policy';
+import { projectScopeIdForms, scopeFromKey } from 'craft-common-base/scope-policy';
 import { canonicalCandidatePath, ensureProjectStorageDirectory, existingProjectStorageDirectory, projectStorageDirectory } from 'craft-common-store-local/paths';
 
 /** Resolve Experience data only inside the registered project's shared storage tree. */
@@ -10,9 +10,12 @@ export function projectExperienceDirectory(store: CraftStore, scopeId: string, r
   aliasDigest?: string): string {
   if (!/^project:[A-Za-z0-9_-]{1,96}$/u.test(scopeId)) throw new Error("Experience project scope is invalid");
   let unavailable = false;
-  const aliases = store.list("scope_alias", 10_000, item => item.status === "active" && item.alias_kind === "path"
-    && (item.scope as Record<string, unknown> | undefined)?.kind === "project"
-    && (item.scope as Record<string, unknown> | undefined)?.id === scopeId)
+  const scopeIds = projectScopeIdForms(scopeId);
+  const aliases = store.list("scope_alias", 10_000, item => {
+    const aliasScope = item.scope as Record<string, unknown> | undefined;
+    return item.status === "active" && item.alias_kind === "path" && aliasScope?.kind === "project"
+      && typeof aliasScope.id === "string" && scopeIds.includes(aliasScope.id);
+  })
     .filter(item => typeof item.alias === "string" && isAbsolute(item.alias) && item.alias_digest === stableDigest(item.alias))
     .map(item => { try { return { root: realpathSync(item.alias as string), digest: String(item.alias_digest) }; } catch { unavailable = true; return null; } })
     .filter((item): item is { root: string; digest: string } => item !== null);
@@ -59,9 +62,12 @@ export function projectExperienceContentDirectory(store: CraftStore, scope: stri
   const scopeId = parsed.id.startsWith("project:") ? parsed.id : `project:${parsed.id}`;
   if (!/^project:[A-Za-z0-9_-]{1,96}$/u.test(scopeId)) return null;
   let unavailable = false;
-  const roots = [...new Set(store.list("scope_alias", 10_000, item => item.status === "active" && item.alias_kind === "path"
-    && (item.scope as Record<string, unknown> | undefined)?.kind === "project"
-    && (item.scope as Record<string, unknown> | undefined)?.id === scopeId)
+  const scopeIds = projectScopeIdForms(scopeId);
+  const roots = [...new Set(store.list("scope_alias", 10_000, item => {
+    const aliasScope = item.scope as Record<string, unknown> | undefined;
+    return item.status === "active" && item.alias_kind === "path" && aliasScope?.kind === "project"
+      && typeof aliasScope.id === "string" && scopeIds.includes(aliasScope.id);
+  })
     .filter(item => typeof item.alias === "string" && isAbsolute(item.alias) && item.alias_digest === stableDigest(item.alias))
     .map(item => { try { return realpathSync(item.alias as string); } catch { unavailable = true; return ""; } }).filter(Boolean))];
   const requested = options.project_root === undefined ? undefined : realpathSync(resolve(options.project_root));
@@ -106,9 +112,12 @@ export function bindProjectExperienceContentDirectory(store: CraftStore): void {
 export function projectPathAliasDigest(store: CraftStore, scopeId: string, requestedRoot?: string): string {
   if (!/^project:[A-Za-z0-9_-]{1,96}$/u.test(scopeId)) throw new Error("Project data scope is invalid");
   let unavailable = false;
-  const aliases = store.list("scope_alias", 10_000, item => item.status === "active" && item.alias_kind === "path"
-    && (item.scope as Record<string, unknown> | undefined)?.kind === "project"
-    && (item.scope as Record<string, unknown> | undefined)?.id === scopeId)
+  const scopeIds = projectScopeIdForms(scopeId);
+  const aliases = store.list("scope_alias", 10_000, item => {
+    const aliasScope = item.scope as Record<string, unknown> | undefined;
+    return item.status === "active" && item.alias_kind === "path" && aliasScope?.kind === "project"
+      && typeof aliasScope.id === "string" && scopeIds.includes(aliasScope.id);
+  })
     .filter(item => typeof item.alias === "string" && isAbsolute(item.alias) && item.alias_digest === stableDigest(item.alias))
     .map(item => ({ digest: String(item.alias_digest), root: (() => { try { return realpathSync(String(item.alias)); } catch { unavailable = true; return ""; } })() }))
     .filter(item => item.root && /^sha256:[a-f0-9]{64}$/u.test(item.digest));

@@ -11,8 +11,10 @@ async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "craft-agent-foundation-"));
   const projectRoot = join(root, "project"); await mkdir(projectRoot);
   const store = await new CraftStore(craftPaths(root)).open();
-  store.create("scope_alias", "fixture-project-p", { scope: { kind: "project", id: "p" }, alias_kind: "path", alias: projectRoot, status: "active" });
   const service = new CraftService(store);
+  // Bind through the public path so the alias carries its digest; a raw
+  // store.create without one is rejected by the content resolvers.
+  service.scopeAliasBind({ scope_kind: "project", scope_id: "p", alias_kind: "path", alias: projectRoot });
   return { root, store, service };
 }
 
