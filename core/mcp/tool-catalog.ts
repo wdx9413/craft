@@ -1,6 +1,7 @@
 import { EFFECT_EVALUATION_REF_SCHEMA } from "../capability-iteration-gaps.ts";
 import type { JsonObject } from "../infrastructure/store.ts";
 import { CONTEXT_TOOL_INTENTS, type Tool, tool } from "./tool-schema.ts";
+import { WORKFLOW_GRAPH_TOOLS } from "./workflow-graph-tools.ts";
 
 const iterationGaps = tool("craft_capability_iteration_gaps", "Read canonical project identity, live runtime and owner evidence gaps. An optional exact Eval reference verifies candidate-bound task effect. This operation is read-only.",
   [], true, ["project_scope_id", "project_root", "session_id", "surface"]);
@@ -1498,6 +1499,8 @@ const TOOL_DEFINITIONS: Tool[] = [
   ,tool("craft_context_markdown_export", "Write one governance record's human-readable body to a Markdown file and attach its content_ref through a governed version bump. Requires the Host project_binding. The body is the human-readable source; governance holds only the index and digest.", ["project_binding", "id", "body"], false, ["project_root", "candidate_id", "statement", "title", "scope", "target_scope"])
   ,tool("craft_context_markdown_view", "Read one Markdown content file by content_ref or governance record id. Requires the Host project_binding. Returns the raw Markdown body plus a content-free receipt. No file outside the canonical Craft content directory is readable.", ["project_binding"], true, ["project_root", "content_ref", "id", "candidate_id", "target_scope"])
   ,tool("craft_context_markdown_browse", "List project self-evolution governance records with a content-free receipt and explicit human_readable/content_ref flags. Requires the Host project_binding. Use craft_context_markdown_view to open a body.", ["project_binding"], true, ["project_root", "limit"])
+  // The dynamic workflow graph keeps its eight tools in their own module.
+  ,...WORKFLOW_GRAPH_TOOLS
 ];
 
 const RETIRED_PUBLIC_TOOL_NAMES = new Set([

@@ -42,7 +42,11 @@ const OBJECT_PARAMS = ["input", "inputs", "metadata", "policy", "dimensions", "e
   "submit_payload",
   // Authorization (plan 11.4): `effect` is the descriptor whose digest the authorization
   // binds, so it is an object rather than a scalar.
-  "effect"];
+  "effect",
+  // Graph tools: `graph` is a workflow definition, `outputs`/`checkpoint_policy` are
+  // compile inputs, and `predicate_results` maps a condition's predicate_ref to what
+  // the caller observed. All four were previously advertised as strings.
+  "graph", "outputs", "checkpoint_policy", "predicate_results"];
 
 const ARRAY_PARAMS = ["completed", "pending", "decisions", "artifacts", "steps", "cases", "capabilities",
   "verification_artifacts",
@@ -59,8 +63,11 @@ const ARRAY_PARAMS = ["completed", "pending", "decisions", "artifacts", "steps",
   "assertions", "observed",
   // Adjudication queue: `item_ids` is the batch, `authorizations` one record per effect.
   "item_ids", "authorizations",
-  // Object hatching (plan 5.3): `fields` names what is missing, `values` supplies it.
-  "values"];
+  // Graph edges: `edges` is an array of edge records; a node outcome's `refs` are
+  // content-free evidence pointers. (`values` used to sit here too, but both tools
+  // that consume it — object hatching and Domain Kit apply — require an object, so
+  // the array entry was a second, wrong answer resolved only by list order.)
+  "edges", "refs"];
 
 
 /** The five global name lists, exposed so the contract test can assert they are pairwise disjoint. */

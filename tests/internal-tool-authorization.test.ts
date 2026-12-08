@@ -59,6 +59,21 @@ test("forbidden syntax wins over a knowledge-looking name", () => {
   assert.equal(classifyTool("craft_knowledge_credential_get"), "forbidden");
 });
 
+test("workflow graph writes are governed, so a run cannot be advanced by a read-tier loop", () => {
+  // `report` is a read verb. A write tool ending in `_report` would be mounted
+  // as a read and could advance a run without approval — which is why the tool
+  // is named `advance`. `resume` is not a known verb, so it must fall closed.
+  assert.equal(classifyTool("craft_workflow_graph_advance"), "governed");
+  assert.equal(classifyTool("craft_workflow_graph_save"), "governed");
+  assert.equal(classifyTool("craft_workflow_graph_start"), "governed");
+  assert.equal(classifyTool("craft_workflow_graph_approve"), "governed");
+  assert.equal(classifyTool("craft_workflow_graph_resume"), "governed");
+  assert.equal(classifyTool("craft_workflow_graph_cancel"), "governed");
+  // Observation stays open to the loop.
+  assert.equal(classifyTool("craft_workflow_graph_get"), "read");
+  assert.equal(classifyTool("craft_workflow_graph_status"), "read");
+});
+
 test("a non-craft name keeps its own terminal segment for classification", () => {
   assert.equal(classifyTool("widget_get"), "read");
   assert.equal(classifyTool("widget_credential_save"), "forbidden");

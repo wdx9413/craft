@@ -9,6 +9,7 @@ import { text } from "../../validation.ts";
 import { createWorkHandlers } from "./work-handlers.ts";
 import { createEvaluationHandlers } from "./evaluation-handlers.ts";
 import { createWorkspaceHandlers } from "./workspace-handlers.ts";
+import { createWorkflowGraphHandlers } from "./workflow-graph-handlers.ts";
 import { verifyCodexSessionEvidenceInput } from "../../codex-session-archive.ts";
 import { buildCapabilityIterationPlan } from "../../capability-iteration-plan.ts";
 import { contextUsageStatusline } from "../../context-usage-statusline.ts";
@@ -186,6 +187,7 @@ export function createActionHandlers(service: CraftService, mountedComponent?: C
       ...createWorkHandlers(service),
       ...createEvaluationHandlers(service),
       ...createWorkspaceHandlers(service),
+      ...createWorkflowGraphHandlers(service),
       ...createSelfEvolutionToolHandlers(service.store.paths),
       ...createMarkdownToolHandlers(service.store.paths, service.store),
       craft_info: (a) => service.info(a),
