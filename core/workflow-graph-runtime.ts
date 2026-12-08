@@ -100,6 +100,7 @@ function runRow(record: JsonObject, state: GraphRunState): JsonObject {
     executions: state.executions as unknown as JsonObject,
     results: state.results as unknown as JsonObject,
     approvals: [...state.approvals],
+    granted: [...state.granted],
     unlocked: [...state.unlocked],
     status: state.status,
     ...(state.terminal === undefined ? {} : { terminal: state.terminal as unknown as JsonObject }),
@@ -115,6 +116,7 @@ function toRunState(record: JsonObject): GraphRunState {
     attempts: (record.attempts ?? {}) as JsonObject,
     results: (record.results ?? {}) as JsonObject,
     approvals: Array.isArray(record.approvals) ? (record.approvals as string[]) : [],
+    granted: Array.isArray(record.granted) ? (record.granted as string[]) : [],
     unlocked: Array.isArray(record.unlocked) ? (record.unlocked as string[]) : [],
     executions: (record.executions ?? {}) as JsonObject,
     status: text(record.status, "status"),
@@ -247,6 +249,7 @@ export class WorkflowGraphRuntime {
       node_count: Object.keys(statuses).length,
       node_status_counts: counts,
       awaiting_approval: Array.isArray(record.approvals) ? record.approvals : [],
+      effects_granted: Array.isArray(record.granted) ? record.granted : [],
       loop_attempts: record.attempts ?? {},
       ...(record.terminal === undefined ? {} : { terminal: record.terminal }),
     };

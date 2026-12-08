@@ -160,4 +160,35 @@ test("a condition edge routes on what the caller observed, and a bogus status is
   }
 });
 
+test("an external effect cannot be advanced over MCP until a human grants it", async () => {
+  const f = await fixture();
+  try {
+    const saved = await f.call("craft_workflow_graph_save", {
+      workflow_id: "wf-effect",
+      name: "effect",
+      graph: { nodes: [{ id: "deploy", type: "action", depends_on: [], side_effect: "external_write" }], edges: [] },
+    });
+    assert.equal(saved.isError, false);
+    const started = await f.call("craft_workflow_graph_start", { workflow_id: "wf-effect" });
+    const runId = String((started.payload.run as { run_id: string }).run_id);
+    assert.deepEqual(started.payload.ready, []);
+
+    const bypass = await f.call("craft_workflow_graph_advance", { run_id: runId, node_id: "deploy", status: "passed" });
+    assert.equal(bypass.isError, true, "a pending external node is not permission to run it");
+    assert.match(String(bypass.payload.message), /not ready/u);
+
+    const approved = await f.call("craft_workflow_graph_approve", { run_id: runId, node_id: "deploy" });
+    assert.equal(approved.isError, false);
+    assert.deepEqual(approved.payload.ready, ["deploy"]);
+    const done = await f.call("craft_workflow_graph_advance", { run_id: runId, node_id: "deploy", status: "passed" });
+    assert.equal(done.isError, false);
+    assert.equal((done.payload.run as { status: string }).status, "completed");
+    const status = await f.call("craft_workflow_graph_status", { run_id: runId });
+    assert.deepEqual((status.payload.run as { effects_granted: string[] }).effects_granted, [], "the grant is one-shot");
+  } finally {
+    f.store.close();
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
 type Json = Record<string, unknown>;
