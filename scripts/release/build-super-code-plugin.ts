@@ -17,7 +17,10 @@ if (!product?.source_only) throw new Error("craft-super-code must be a source-on
 const version = releaseProductVersion(product);
 const source = resolve(root, "..", "craft-capability", "craft-super-code");
 const target = resolve(root, "plugins", "craft-super-code");
-const excluded = new Set([".git", ".github", "docs", "node_modules", "outputs", ".super-code"]);
+// README and the shared references point at docs/design/super-code-design.md,
+// so the design notes are part of the payload. Only build state and local
+// caches stay out.
+const excluded = new Set([".git", ".github", "node_modules", "outputs", ".super-code", ".scratch"]);
 
 await rm(target, { recursive: true, force: true });
 await cp(source, target, {
