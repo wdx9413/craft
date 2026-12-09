@@ -137,9 +137,12 @@ for (const component of components) {
   await writeFile(resolve(componentRoot, ".mcp.json"), JSON.stringify({ mcpServers: { [component]: { command: "node", args: ["dist/plugin/craft-mcp.cjs", "--product", selected], cwd: ".", ...hostEnv } } }, null, 2) + "\n");
   // Antigravity's native plugin loader reads `mcp_config.json` (relative paths,
   // `cwd: "."`); `mcp.json` only applies behind the Agent Plugins spec flag.
-  // Writing both, with the short server key, keeps the same tools reachable on
-  // all three Hosts without exceeding Antigravity's 64-char tool-name cap.
-  await writeFile(resolve(componentRoot, "mcp_config.json"), JSON.stringify({ mcpServers: { [selected]: { command: "node", args: ["dist/plugin/craft-mcp.cjs", "--product", selected], cwd: ".", ...hostEnv } } }, null, 2) + "\n");
+  // Craft Context ships no root `plugin.json`, so Antigravity converts its
+  // Claude manifest — which already names the server — and adding our own
+  // `mcp_config.json` would register the same server twice.
+  if (component !== "craft-context") {
+    await writeFile(resolve(componentRoot, "mcp_config.json"), JSON.stringify({ mcpServers: { [selected]: { command: "node", args: ["dist/plugin/craft-mcp.cjs", "--product", selected], cwd: ".", ...hostEnv } } }, null, 2) + "\n");
+  }
 }
 
 process.stdout.write(`Packed Craft and ${components.length} component plugins.\n`);
