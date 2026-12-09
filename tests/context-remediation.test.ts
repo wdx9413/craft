@@ -52,7 +52,7 @@ test("code task reserves code; required refs fail closed; receipts reuse and inv
   try {
     f.store.create("memory_ledger", "one", { scope: f.scope, source_id: "builtin.evidence-wiki", status: "active", kind: "preference", sensitivity: "internal", content: "loginUser", content_digest: stableDigest("loginUser") });
     const args = { project_root: f.repo, query: "修复用户登录代码", max_items: 1, task_id: "task", session_id: "session", turn_id: "turn" };
-    const first = await f.service.contextOpen(args); assert.equal((first.codebase as JsonObject).references instanceof Array, true); assert.equal(((first.codebase as JsonObject).references as unknown[]).length, 1); assert.equal((first.items as unknown[]).length, 0);
+    const first = await f.service.contextOpen(args); assert.equal((first.codebase as JsonObject).status, "moved"); assert.equal((first.items as unknown[]).length, 0);
     const again = await f.service.contextOpen(args); assert.equal((again.pack_receipt as JsonObject).id, (first.pack_receipt as JsonObject).id);
     const packReceiptId = String((first.pack_receipt as JsonObject).id);
     const find = f.store.find.bind(f.store); let hidePackReceiptOnce = true;
@@ -112,13 +112,14 @@ test("host references are bounded, content-free and required independently from 
   } finally { f.close(); }
 });
 
-test("feedback attributes selected code and schedules correction without altering source", async () => {
+test("feedback attributes selected Context refs and schedules correction without altering source", async () => {
   const f = await fixture();
   try {
     const pack = await f.service.contextOpen({ project_root: f.repo, query: "登录代码" }); const id = (pack.pack_receipt as JsonObject).id;
+    assert.equal((pack.codebase as JsonObject).status, "moved");
+    assert(!(pack.asset_refs as JsonObject[]).some(ref => ref.member === "codebase"), "Context must not select Codebase refs");
     const feedback = f.service.contextResolutionFeedback({ receipt_id: id, outcome: "stale", usage_stage: "used", asset_refs: pack.asset_refs });
-    const selectedCodeRefs = (pack.asset_refs as JsonObject[]).filter(ref => ref.member === "codebase");
-    assert(selectedCodeRefs.length > 0); assert.equal((feedback.corrections as unknown[]).length, selectedCodeRefs.length);
+    assert(!(feedback.corrections as unknown[]).some(correction => (correction as JsonObject).member === "codebase"));
     const partialEvaluationBinding = f.service.contextResolutionFeedback({ receipt_id: id, outcome: "helpful", usage_stage: "used",
       evaluation_contract_id: "contract-without-evaluation", feedback_id: "partial-evaluation-binding" }).feedback as JsonObject;
     assert.equal(partialEvaluationBinding.token_provenance, "caller_reported");
@@ -174,7 +175,7 @@ test("discovery and Chinese code matching are bounded hints", () => {
   assert.equal((found.symbols as JsonObject[])[0]!.id, "a"); assert.equal(found.omitted_count, 1);
   assert.equal((codeContextCandidates({ nodes: [] }, "x").symbols as unknown[]).length, 0);
   const discoveryIntentSchema = (((TOOLS.find(tool => tool.name === "craft_context_tools_discover")!.inputSchema.properties as JsonObject).intent) as JsonObject);
-  const intents = ["recall", "knowledge", "memory", "experience", "code", "code-analysis", "evolution"];
+  const intents = ["recall", "knowledge", "memory", "experience", "evolution"];
   assert.deepEqual(discoveryIntentSchema.enum, intents);
   for (const intent of [undefined, ...intents]) { const discovery = discoverContextTools({ intent }); assert((discovery.tools as unknown[]).length > 0); assert(Number(discovery.schema_estimated_tokens) > 0); }
   assert((discoverContextTools({ intent: "experience" }).tools as JsonObject[]).some(tool => tool.name === "craft_experience_scenario_list"));
@@ -224,20 +225,12 @@ test("discovery and Chinese code matching are bounded hints", () => {
   for (const tool of ["craft_memory_capture_observed_fact", "craft_memory_ledger_get", "craft_memory_ledger_list", "craft_memory_ledger_transition",
     "craft_memory_conflict_list", "craft_memory_conflict_resolve", "craft_memory_maintenance_run", "craft_memory_session_finalize"])
     assert(memoryTools.some(item => item.name === tool), `Memory discovery must include ${tool}`);
-  const codeTools = discoverContextTools({ intent: "code" }).tools as JsonObject[];
-  const codebaseNames = codeTools.filter(tool => String(tool.name).startsWith("craft_codebase_")).map(tool => tool.name).sort();
-  assert.deepEqual(codebaseNames, ["craft_codebase_callers_find", "craft_codebase_callers_query", "craft_codebase_context_slice", "craft_codebase_impact_query",
-    "craft_codebase_relations_find", "craft_codebase_symbol_explore", "craft_codebase_symbol_find", "craft_codebase_symbol_read",
-    "craft_codebase_symbols_overview"].sort());
-  assert(codebaseNames.every(name => codeTools.find(tool => tool.name === name)?.annotations
-    && (codeTools.find(tool => tool.name === name)!.annotations as JsonObject).readOnlyHint === true));
-  const analysisTools = discoverContextTools({ intent: "code-analysis" }).tools as JsonObject[];
-  const analysisNames = analysisTools.filter(tool => String(tool.name).startsWith("craft_codebase_")).map(tool => tool.name).sort();
-  assert.deepEqual(analysisNames, [...codebaseNames, "craft_codebase_definition_find", "craft_codebase_control_flow_query",
-    "craft_codebase_data_flow_query", "craft_codebase_diagnostics_find"].sort());
-  assert.equal((discoverContextTools({ intent: "code" }).schema_estimated_tokens as number)
-    < (discoverContextTools({ intent: "code-analysis" }).schema_estimated_tokens as number), true);
-  assert.throws(() => discoverContextTools({ intent: "bad" }), (error: unknown) => {
+  for (const profile of ["recall", "knowledge", "memory", "experience", "evolution"]) {
+    const discovered = discoverContextTools({ intent: profile }).tools as JsonObject[];
+    assert(!discovered.some(tool => String(tool.name).startsWith("craft_codebase_")),
+      `Context ${profile} discovery must not surface Codebase tools`);
+  }
+  assert.throws(() => discoverContextTools({ intent: "code" }), (error: unknown) => {
     const failure = error as { code?: string; stage?: string; safeDetails?: JsonObject };
     assert.equal(failure.code, "INVALID_INPUT"); assert.equal(failure.stage, "input_validation");
     assert.deepEqual(failure.safeDetails?.allowed, intents);
@@ -477,7 +470,7 @@ test("typed required Memory refs retain mandatory material before optional code 
     const memory = f.service.memoryLedgerRemember({ source_id: "builtin.evidence-wiki", memory_id: "required", kind: "preference", scope_kind: f.scope.kind, scope_id: f.scope.id, content: "unmatched required instruction" }).memory as JsonObject;
     const ref = { member: "memory", id: memory.id, version: memory.version };
     const args = { project_root: f.repo, query: "fix login code", max_items: 1, required_refs: [ref] };
-    const result = await f.service.contextOpen(args); assert.equal((result.items as JsonObject[])[0]!.memory_id, memory.id); assert.equal(((result.codebase as JsonObject).references as unknown[]).length, 0);
+    const result = await f.service.contextOpen(args); assert.equal((result.items as JsonObject[])[0]!.memory_id, memory.id); assert.equal((result.codebase as JsonObject).status, "moved");
     await assert.rejects(f.service.contextOpen({ ...args, required_refs: [{ ...ref, version: 999 }] }), /unavailable/);
     await assert.rejects(f.service.contextOpen({ ...args, max_chars: 1 }), /budget/);
     const receiptId = (result.receipt as JsonObject).id;
@@ -562,14 +555,14 @@ test("legacy receipts, direct required validation and code query truncation rema
     const found = f.service.codebaseSymbolFind({ index_id: index.id, workspace_id: index.workspace_id, query: "login" });
     const node = (found.symbols as JsonObject[])[0]!;
     const ref = contextAssetRef("codebase", { ...node, version: 1, index_id: ensured.index_id, checkpoint_id: ensured.checkpoint_id }, f.scope);
-    const requested = await f.service.contextOpen({ project_root: f.repo, query: "unmatched", required_refs: [ref] }); assert((requested.asset_refs as JsonObject[]).some(item => item.id === ref.id));
+    await assert.rejects(f.service.contextOpen({ project_root: f.repo, query: "unmatched", required_refs: [ref] }), /Required Codebase material is unavailable/u);
     f.store.create("memory_ledger", "required", { scope: f.scope, source_id: "builtin.evidence-wiki", status: "active", kind: "preference", sensitivity: "internal", content: "fixed", content_digest: stableDigest("fixed") });
     assert.equal((await f.service.contextOpen({ project_root: f.repo, query: "fix login code", memory_ids: ["required"], max_items: 1 })).items instanceof Array, true);
     await assert.rejects(f.service.contextOpen({ project_root: f.repo, query: "login", max_tokens: 0 }), /max_tokens/);
     for (let i = 0; i < 20; i++) writeFileSync(join(f.repo, `login${i}.ts`), Array.from({ length: 16 }, (_, j) => `export function login${i}_${j}() {}`).join("\n"));
-    const truncated = await f.service.contextOpen({ project_root: f.repo, query: "login", max_items: 3, include_codebase: true }); assert(((truncated.pack_receipt as JsonObject).partial_reasons as string[]).includes("codebase_query_truncated"));
+    const truncated = await f.service.contextOpen({ project_root: f.repo, query: "login", max_items: 3 }); assert.equal((truncated.codebase as JsonObject).status, "moved");
     for (let i = 0; i < 20; i++) rmSync(join(f.repo, `login${i}.ts`)); writeFileSync(join(f.repo, "login.ts"), "// file only");
-    const single = await f.service.contextOpen({ project_root: f.repo, query: "login", task_kind: "code", max_items: 1 }); assert.equal(single.receipt, null);
+    const single = await f.service.contextOpen({ project_root: f.repo, query: "login", task_kind: "code", max_items: 1 }); assert.equal((single.codebase as JsonObject).status, "moved");
   } finally { f.close(); }
 });
 
@@ -581,7 +574,7 @@ test("Hook emissions reuse matching turn material, upgrade code and invalidate a
     const memory = f.service.memoryLedgerRemember({ memory_id: "memory", source_id: "builtin.evidence-wiki", kind: "preference", scope_kind: f.scope.kind, scope_id: f.scope.id, content: "loginUser review preference" }).memory as JsonObject;
     const bridge = new CodexHookBridge(f.service), args = { session_id: "session", turn_id: "turn", project_root: f.repo, query: "loginUser review" };
     const emitted = await bridge.handle("context", { hook_event_name: "UserPromptSubmit", cwd: f.repo, session_id: args.session_id, turn_id: args.turn_id, prompt: args.query }); assert(emitted.additionalContext);
-    const pack = await f.service.contextOpen(args); assert.equal(pack.hook_reused, true); assert.equal((pack.items as unknown[]).length, 0); assert.equal((pack.already_emitted_refs as JsonObject[])[0]!.id, memory.id); assert(((pack.codebase as JsonObject).references as unknown[]).length > 0);
+    const pack = await f.service.contextOpen(args); assert.equal(pack.hook_reused, true); assert.equal((pack.items as unknown[]).length, 0); assert.equal((pack.already_emitted_refs as JsonObject[])[0]!.id, memory.id); assert.equal((pack.codebase as JsonObject).status, "moved");
     assert.equal((await f.service.contextOpen({ ...args, turn_id: "other" })).hook_reused, false);
     f.store.save("memory_ledger", String(memory.id), { ...payload(memory), content: "loginUser changed preference", content_digest: stableDigest("loginUser changed preference") });
     assert.equal((await f.service.contextOpen(args)).hook_reused, false);
@@ -648,14 +641,12 @@ test("Procedure get and disabled Skill export can materialize the qualified rele
   } finally { await f.close(); }
 });
 
-test("each asset explanation exposes its own pending correction tasks", async () => {
+test("Context asset explanations carry no Codebase refs after the split", async () => {
   const f = await fixture();
   try {
     const pack = await f.service.contextOpen({ project_root: f.repo, query: "login code" });
-    f.service.contextResolutionFeedback({ receipt_id: (pack.pack_receipt as JsonObject).id, outcome: "incorrect", asset_refs: pack.asset_refs });
-    const code = pack.codebase as JsonObject;
-    const explained = f.service.componentAssetInspect("codebase", { action: "explain", asset_id: code.index_id, scope_kind: "workspace", scope_id: code.workspace_id });
-    assert.equal((explained.corrections as unknown[]).length, (pack.asset_refs as unknown[]).length);
+    assert.equal((pack.codebase as JsonObject).status, "moved");
+    assert(!(pack.asset_refs as JsonObject[]).some(ref => ref.member === "codebase"));
   } finally { f.close(); }
 });
 
@@ -729,20 +720,16 @@ test("Hook capture reports held preferences instead of falsely claiming a durabl
   } finally { await supervisor.close(); f.close(); }
 });
 
-test("optional code yields character budget to mandatory Context and Host refs count against the total", async () => {
+test("mandatory Context and Host refs count against the total without Codebase", async () => {
   const f = await fixture();
   try {
     f.service.memoryLedgerRemember({ source_id: "builtin.evidence-wiki", memory_id: "required", kind: "preference", scope_kind: f.scope.kind, scope_id: f.scope.id, content: "x".repeat(400) });
     const pack = await f.service.contextOpen({ project_root: f.repo, query: "login code", memory_ids: ["required"], max_chars: 500, max_items: 3 });
-    assert.equal((pack.items as JsonObject[])[0]!.memory_id, "required"); assert.equal((pack.codebase as JsonObject).budget_rebalanced, true);
+    assert.equal((pack.items as JsonObject[])[0]!.memory_id, "required"); assert.equal((pack.codebase as JsonObject).status, "moved");
     const args = { project_root: f.repo, query: "login code", history_refs: [{ id: "history", version: 1 }], max_items: 1 };
-    const host = await f.service.contextOpen(args); assert.equal((host.pack_receipt as JsonObject).total_items, 1); assert.equal(((host.codebase as JsonObject).references as unknown[]).length, 0);
-    const base = await f.service.contextOpen({ project_root: f.repo, query: "login code" }); const code = (base.asset_refs as JsonObject[]).find(ref => ref.member === "codebase")!;
-    await assert.rejects(f.service.contextOpen({ ...args, required_refs: [code] }), { name: "ContextBudgetError" });
-    const codeSize = ((base.codebase as JsonObject).references as JsonObject[]).reduce((sum, ref) => sum + JSON.stringify(ref).length, 0);
-    const mixed = await f.service.contextOpen({ project_root: f.repo, query: "login code", required_refs: [code], memory_ids: ["required"], max_items: 3, max_chars: 1_200 });
-    assert.equal((mixed.items as JsonObject[]).some(item => item.memory_id === "required"), true);
-    assert.equal(((mixed.codebase as JsonObject).references as JsonObject[]).some(reference => reference.node_id === code.id), true);
+    const host = await f.service.contextOpen(args); assert.equal((host.pack_receipt as JsonObject).total_items, 1); assert.equal((host.codebase as JsonObject).status, "moved");
+    const code = { member: "codebase", id: "index", version: 1 };
+    await assert.rejects(f.service.contextOpen({ ...args, required_refs: [code] }), /Required Codebase material is unavailable/u);
   } finally { f.close(); }
 });
 

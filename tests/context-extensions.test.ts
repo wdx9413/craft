@@ -1130,11 +1130,12 @@ test("new context tools are registered and mounted on the context product", () =
   for (const name of ["craft_context_routing_render", "craft_context_ephemeral_record", "craft_context_ephemeral_search",
     "craft_context_ephemeral_purge", "craft_context_output_capture", "craft_context_compute", "craft_context_resume_checkpoint",
     "craft_context_resume_get", "craft_context_resume_resolve", "craft_context_stats", "craft_context_health",
-    "craft_context_correction_list", "craft_context_correction_decide",
-    "craft_codebase_symbol_usage_record", "craft_codebase_symbol_usage_get"]) {
+    "craft_context_correction_list", "craft_context_correction_decide"]) {
     assert.equal(names.has(name), true, `${name} must be registered`);
     assert.equal(CONTEXT_ROUTED_TOOL_NAMES.has(name), true, `${name} must be on the context product`);
   }
+  assert(!CONTEXT_ROUTED_TOOL_NAMES.has("craft_codebase_symbol_usage_record"), "Codebase symbol usage must not be routed on Context");
+  assert(!CONTEXT_ROUTED_TOOL_NAMES.has("craft_codebase_symbol_usage_get"), "Codebase symbol usage must not be routed on Context");
   const search = TOOLS.find(tool => tool.name === "craft_context_ephemeral_search")!;
   const properties = search.inputSchema.properties as Record<string, { type: string }>;
   for (const name of ["read_start", "read_end", "max_chars"]) assert.equal(properties[name]?.type, "integer");

@@ -46,7 +46,7 @@ test("Context entry preserves source, required memory, principal, purpose and re
     const selectedKnowledge = contributionSummaries.flatMap(part => Array.isArray(part.items) ? part.items as JsonObject[] : []);
     assert.equal(selectedKnowledge.length, 0, "purpose-mismatched Knowledge must not enter Context");
     assert.equal(JSON.stringify(contributionSummaries).includes("Alpha testing"), false);
-    assert.equal(pack.codebase.reason, "not_requested"); assert.equal(f.store.list("codebase_index").length, 0);
+    assert.equal(pack.codebase.status, "moved"); assert.equal(f.store.list("codebase_index").length, 0);
     await assert.rejects(f.service.contextOpen({ ...args, principal_ids: ["bob"] }), /Required Memory/);
     await assert.rejects(f.service.contextOpen({ ...args, source_ids: ["missing"] }), /Source/);
     await assert.rejects(f.service.contextOpen({ ...args, include_codebase: "false" }), /include_codebase/);
@@ -55,21 +55,21 @@ test("Context entry preserves source, required memory, principal, purpose and re
     assert.equal(narrow.receipt.scope_access.purpose, "preference");
     const knowledgeOnly = await f.service.contextOpen({ project_root: f.repo, query: "alpha", task_kind: "knowledge" });
     assert.deepEqual((knowledgeOnly.working_set as JsonObject).retrieval_members, ["knowledge"]);
-    assert.equal((knowledgeOnly.codebase as JsonObject).reason, "not_requested");
+    assert.equal((knowledgeOnly.codebase as JsonObject).status, "moved");
     const knowledgeWithRequiredMemory = await f.service.contextOpen({ project_root: f.repo, query: "alpha", task_kind: "knowledge",
       required_refs: [{ member: "memory", id: "private", version: 1 }], principal_ids: ["alice"], tenant_id: "red", cognitive_purpose: "preference",
       history_refs: [{ id: "host-history", version: 1 }], state_refs: [{ id: "host-state", version: 1 }] });
     assert.deepEqual((knowledgeWithRequiredMemory.working_set as JsonObject).retrieval_members, ["knowledge", "memory"]);
     assert.deepEqual((knowledgeWithRequiredMemory.working_set as JsonObject).host_owned_members, ["history", "state"]);
-    assert.equal((knowledgeWithRequiredMemory.codebase as JsonObject).reason, "not_requested");
+    assert.equal((knowledgeWithRequiredMemory.codebase as JsonObject).status, "moved");
     const general = await f.service.contextOpen({ project_root: f.repo, query: "summarize the project notes", task_kind: "general" });
-    assert.equal((general.codebase as JsonObject).reason, "not_requested");
-    assert.equal(f.store.list("codebase_index").length, 0, "general Context must not synchronously initialize a Codebase index");
+    assert.equal((general.codebase as JsonObject).status, "moved");
+    assert.equal(f.store.list("codebase_index").length, 0, "Context must not initialize a Codebase index");
     const codeTask = await f.service.contextOpen({ project_root: f.repo, query: "summarize the project notes", task_kind: "code" });
-    assert.equal((codeTask.codebase as JsonObject).status, "ready");
-    assert.equal(f.store.list("codebase_index").length, 1, "code tasks must initialize the Codebase index");
+    assert.equal((codeTask.codebase as JsonObject).status, "moved");
+    assert.equal(f.store.list("codebase_index").length, 0, "code tasks must not initialize a Codebase index through Context");
     const explicitCodebase = await f.service.contextOpen({ project_root: f.repo, query: "summarize the project notes", task_kind: "general", include_codebase: true });
-    assert.equal((explicitCodebase.codebase as JsonObject).status, "ready");
+    assert.equal((explicitCodebase.codebase as JsonObject).status, "moved");
   } finally { f.close(); }
 });
 
@@ -103,29 +103,18 @@ test("Cross-component deduplication uses content without search tags and retains
   } finally { f.close(); }
 });
 
-test("Context pack exposes partial coverage, budget omissions, disabled and unavailable index states", async () => {
+test("Context pack reports moved Codebase coverage without degrading scoped recall", async () => {
   const f = await fixture();
   try {
-    const ready = await f.service.contextOpen({ project_root: f.repo, query: "alpha", include_codebase: true });
+    const ready = await f.service.contextOpen({ project_root: f.repo, query: "alpha" });
     assert.equal(ready.context_status, "resolved"); assert.equal(ready.pack_status, "ready"); assert.equal(ready.partial, false);
-    assert.equal((ready.codebase as JsonObject).analysis_confidence, "partial");
-    const repeated = await f.service.contextOpen({ project_root: f.repo, query: "alpha", include_codebase: true });
+    assert.equal((ready.codebase as JsonObject).status, "moved");
+    assert.equal((ready.codebase as JsonObject).install, "craft-codebase");
+    const repeated = await f.service.contextOpen({ project_root: f.repo, query: "alpha" });
     assert.equal((repeated.pack_receipt as JsonObject).id, (ready.pack_receipt as JsonObject).id);
-    const stateId = `${String((ready.codebase as JsonObject).workspace_id)}_basic`;
-    const state = f.store.get("codebase_repository_state", stateId) as JsonObject;
-    f.store.save("codebase_repository_state", stateId, { workspace_id: state.workspace_id, checkpoint_id: state.checkpoint_id, policy_version: state.policy_version, adapter_config_digest: state.adapter_config_digest, repository_policy_digest: state.repository_policy_digest, index_id: state.index_id, summary: { ...(state.summary as JsonObject), unsupported_file_count: 1 } });
-    const unsupported = await f.service.contextOpen({ project_root: f.repo, query: "alpha", include_codebase: true });
-    assert.equal(unsupported.pack_status, "partial");
-    assert(((unsupported.pack_receipt as JsonObject).partial_reasons as string[]).includes("codebase_analyzer_unsupported_files"));
-    const tiny = await f.service.contextOpen({ project_root: f.repo, query: "alpha", max_chars: 1, include_codebase: true });
-    assert(Number((tiny.codebase as JsonObject).budget_omitted_count) > 0);
-    assert(((tiny.pack_receipt as JsonObject).partial_reasons as string[]).includes("codebase_budget_exhausted"));
-    writeFileSync(join(f.repo, ".craft-codebase.json"), "bad json");
-    const unavailable = await f.service.contextOpen({ project_root: f.repo, query: "alpha", include_codebase: true });
-    assert(((unavailable.pack_receipt as JsonObject).partial_reasons as string[]).includes("codebase_unavailable"));
-    assert.equal((unavailable.codebase as JsonObject).failure_code, "OPERATION_FAILED");
-    assert.equal((unavailable.codebase as JsonObject).failure_stage, "repository_ensure");
-    assert.deepEqual((unavailable.codebase as JsonObject).failure_details, {});
+    assert.equal(f.store.list("codebase_index").length, 0, "Context must not create a Codebase index");
+    const tiny = await f.service.contextOpen({ project_root: f.repo, query: "alpha", max_chars: 1 });
+    assert.equal((tiny.codebase as JsonObject).status, "moved");
     const skipped = await f.service.contextOpen({ project_root: f.repo, query: "alpha", include_codebase: false });
     assert.equal(skipped.partial, false); assert.deepEqual((skipped.pack_receipt as JsonObject).partial_reasons, []);
   } finally { f.close(); }
@@ -263,16 +252,15 @@ test("Remote transport pins identity while ordinary protocol validation stays wi
   } finally { f.close(); }
 });
 
-test("Context reports query truncation, omitted files and unavailable contributions independently", async () => {
+test("Context reports query truncation and omitted contributions independently", async () => {
   const f = await fixture();
   try {
     writeFileSync(join(f.repo, "a.ts"), "export function alphaOne() {}\nexport function alphaTwo() {}\n");
     writeFileSync(join(f.repo, "large.ts"), "x".repeat(REPOSITORY_SELECTION_LIMITS.maxFileBytes + 1));
-    const limited = await f.service.contextOpen({ project_root: f.repo, query: "alpha", max_items: 1, include_codebase: true });
+    const limited = await f.service.contextOpen({ project_root: f.repo, query: "alpha", max_items: 1 });
     const reasons = (limited.pack_receipt as JsonObject).partial_reasons as string[];
-    assert(reasons.includes("codebase_budget_exhausted"));
-    assert(reasons.includes("codebase_files_omitted"));
-    assert.equal((limited.codebase as JsonObject).query_omitted_count, 0);
+    assert(Array.isArray(reasons));
+    assert.equal((limited.codebase as JsonObject).status, "moved");
     Object.assign(f.service.contextResolution, { contributors: [{ member: "knowledge", async contribute() { throw new Error("synthetic contributor failure"); } }] });
     const partial = await f.service.contextOpen({ project_root: f.repo, query: "alpha", include_codebase: false });
     assert.deepEqual((partial.pack_receipt as JsonObject).partial_reasons, ["context_contribution_unavailable"]);

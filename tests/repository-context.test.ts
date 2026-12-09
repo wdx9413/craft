@@ -2013,17 +2013,15 @@ test("repository file-byte limit skips an unfit large file and continues with a 
   } finally { f.close(); }
 });
 
-test("repository Context pack carries language-level source omissions into partial diagnostics", async () => {
+test("Context pack reports moved Codebase without language-level omissions", async () => {
   const f = await fixture();
   try {
     f.write("oversized.py", "x".repeat(1024 * 1024 + 1));
     const pack = await f.service.contextOpen({ project_root: f.repo, query: "Python implementation review" });
     const codebase = pack.codebase as JsonObject;
-    assert.equal(codebase.status, "empty");
-    assert.deepEqual(codebase.omitted_by_language, { python: 1 });
-    assert.equal(pack.pack_status, "partial");
-    assert((pack.pack_receipt as JsonObject).partial_reasons instanceof Array);
-    assert(((pack.pack_receipt as JsonObject).partial_reasons as string[]).includes("codebase_files_omitted"));
+    assert.equal(codebase.status, "moved");
+    assert.equal(pack.pack_status, "ready");
+    assert(!((pack.pack_receipt as JsonObject).partial_reasons as string[]).includes("codebase_files_omitted"));
   } finally { f.close(); }
 });
 
@@ -2046,20 +2044,13 @@ test("aggregate MCP resolves bounded scope and code references while standalone 
     const server = new McpServer(f.service, "component-context-daily");
     const contextTool = server.tools.find(tool => tool.name === "craft_context_open") as JsonObject;
     assert.deepEqual((((contextTool.inputSchema as JsonObject).properties as JsonObject).response_detail as JsonObject).enum, ["compact", "full"]);
-    const codebasePrototype = Object.getPrototypeOf(f.service.codebase) as { contextProjection(args: JsonObject): JsonObject };
-    const originalProjection = codebasePrototype.contextProjection;
-    let projectionLimit = 0;
-    codebasePrototype.contextProjection = function (args) { projectionLimit = Number(args.limit); return originalProjection.call(this, args); };
     let pack: JsonObject;
-    try { pack = await result(server, "craft_context_open", { project_root: f.repo, query: "alpha", include_codebase: true }); }
-    finally { codebasePrototype.contextProjection = originalProjection; }
-    assert.equal(pack.host_execution_authority, false); assert.equal((pack.codebase as JsonObject).status, "ready");
-    assert.equal(projectionLimit, 4, "Codebase retrieval should keep one fallback while bounding candidates to the shared Context budget");
-    assert.equal(((pack.codebase as JsonObject).references as unknown[]).length, 1);
+    pack = await result(server, "craft_context_open", { project_root: f.repo, query: "alpha" });
+    assert.equal(pack.host_execution_authority, false); assert.equal((pack.codebase as JsonObject).status, "moved");
     assert.equal((pack.pack_receipt as JsonObject).max_items, 3);
     assert.equal((pack.pack_receipt as JsonObject).max_chars, 1_200);
     assert.deepEqual((pack.receipt as JsonObject).members, ["experience", "knowledge", "memory"]);
-    const raw = await server.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "craft_context_open", arguments: { project_root: f.repo, query: "alpha", include_codebase: true } } }) as JsonObject;
+    const raw = await server.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "craft_context_open", arguments: { project_root: f.repo, query: "alpha" } } }) as JsonObject;
     const rawResult = raw.result as JsonObject;
     const content = rawResult.content as JsonObject[];
     const contentText = String(content[0]?.text ?? "");
@@ -2068,16 +2059,16 @@ test("aggregate MCP resolves bounded scope and code references while standalone 
     assert(contentText.length < 4_000);
     assert(Number((compact.injection_measurement as JsonObject).response_estimated_tokens) <= 2_000);
     assert.equal((compact.receipt as JsonObject).id, (pack.receipt as JsonObject).id);
-    const fullWithoutBudget = await server.handle({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "craft_context_open", arguments: { project_root: f.repo, query: "alpha", include_codebase: true, response_detail: "full" } } }) as JsonObject;
+    const fullWithoutBudget = await server.handle({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "craft_context_open", arguments: { project_root: f.repo, query: "alpha", response_detail: "full" } } }) as JsonObject;
     assert.equal((fullWithoutBudget.error as JsonObject).code, -32602);
-    const invalidDetail = await server.handle({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "craft_context_open", arguments: { project_root: f.repo, query: "alpha", include_codebase: true, response_detail: "everything" } } }) as JsonObject;
+    const invalidDetail = await server.handle({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "craft_context_open", arguments: { project_root: f.repo, query: "alpha", response_detail: "everything" } } }) as JsonObject;
     assert.equal((invalidDetail.error as JsonObject).code, -32602);
-    const full = await server.handle({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "craft_context_open", arguments: { project_root: f.repo, query: "alpha", include_codebase: true, response_detail: "full", max_tokens: 5_000 } } }) as JsonObject;
+    const full = await server.handle({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "craft_context_open", arguments: { project_root: f.repo, query: "alpha", response_detail: "full", max_tokens: 5_000 } } }) as JsonObject;
     const fullResult = (full.result as JsonObject).structuredContent as JsonObject;
     assert(Array.isArray((fullResult.receipt as JsonObject).deduplicated_refs));
     assert(estimateTokens(JSON.stringify(fullResult)) <= 5_000);
     assert.equal(String(((full.result as JsonObject).content as JsonObject[])[0]?.text), JSON.stringify(fullResult));
-    const reduced = await result(server, "craft_context_open", { project_root: f.repo, query: "alpha", include_codebase: true, max_items: 1, max_chars: 400 });
+    const reduced = await result(server, "craft_context_open", { project_root: f.repo, query: "alpha", max_items: 1, max_chars: 400 });
     assert.equal((reduced.pack_receipt as JsonObject).max_items, 1);
     assert.equal((reduced.pack_receipt as JsonObject).max_chars, 400);
     await assert.rejects(f.service.contextOpen({ project_root: f.repo, query: "alpha", max_items: 8 }), /configured maximum/);
@@ -2089,14 +2080,17 @@ test("aggregate MCP resolves bounded scope and code references while standalone 
     assert.equal((overBudget.result as JsonObject).isError, true);
     assert.match(JSON.stringify((overBudget.result as JsonObject).content), /max_items <= 3, max_chars <= 1200; omit these parameters/u);
     assert.equal(((overBudget.result as JsonObject).structuredContent as JsonObject).error_code, "LIMIT_EXCEEDED");
-    const tiny = await result(server, "craft_context_open", { project_root: f.repo, query: "alpha", include_codebase: true, max_chars: 1 });
+    const tiny = await result(server, "craft_context_open", { project_root: f.repo, query: "alpha", max_chars: 1 });
     assert.equal((tiny.pack_receipt as JsonObject).total_used_chars, 0);
     const standalone = new McpServer(f.service, "component-codebase");
+    const standaloneEnsure = await result(standalone, "craft_codebase_repository_ensure", { project_root: f.repo });
+    assert.equal(standaloneEnsure.status, "ready");
+    assert.equal(standaloneEnsure.reused, false, "Context must not pre-index, so standalone Codebase builds the first index");
     assert.equal((await result(standalone, "craft_codebase_repository_ensure", { project_root: f.repo })).reused, true);
     assert(!standalone.tools.some(tool => tool.name === "craft_context_open"));
     assert(!new McpServer(f.service, "component-memory-daily").tools.some(tool => tool.name === "craft_codebase_repository_ensure"));
     f.write(".craft-codebase.json", "invalid");
-    const degraded = await f.service.contextOpen({ project_root: f.repo, query: "alpha", include_codebase: true }); assert.equal((degraded.codebase as JsonObject).status, "unavailable"); assert(degraded.receipt);
+    const degraded = await f.service.contextOpen({ project_root: f.repo, query: "alpha" }); assert.equal((degraded.codebase as JsonObject).status, "moved"); assert(degraded.receipt);
     await assert.rejects(f.service.contextOpen({ project_root: f.repo, query: "" }), /query/);
     await assert.rejects(f.service.contextOpen({ project_root: f.repo, query: "a", index_depth: "invalid" }), /index_depth/);
     await f.service.contextOpen({ project_root: f.repo, query: "a", index_depth: "basic" });
@@ -2578,7 +2572,7 @@ test("aggregate deduplicates repeated facts and keeps contributor failures expli
     assert(!JSON.stringify(partial).includes("private upstream"));
     f.write("a.ts", "export function alpha() {}\nexport function beta() {}");
     const pack = await f.service.contextOpen({ project_root: f.repo, query: "review alpha beta alpha", max_items: 1, members: ["knowledge"] });
-    assert.equal(((pack.codebase as JsonObject).references as JsonObject[]).length, 1);
+    assert.equal((pack.codebase as JsonObject).status, "moved");
     await f.service.contextOpen({ project_root: f.repo, query: "代码审查" });
     f.service.knowledgeMemoryInstallBuiltins();
     const scope = ((f.service.scopeIdentityResolveProject({ project_root: f.repo }).identity as JsonObject).canonical_scope as JsonObject);
@@ -2586,7 +2580,7 @@ test("aggregate deduplicates repeated facts and keeps contributor failures expli
     const { attachVerifiedPromotionFixture } = await import("./helpers/knowledge-promotion-proof.ts");
     attachVerifiedPromotionFixture(f.store, fact);
     const onlyFact = await f.service.contextOpen({ project_root: f.repo, query: "alpha", max_items: 1 });
-    assert.equal((onlyFact.pack_receipt as JsonObject).total_items, 1); assert.equal(((onlyFact.codebase as JsonObject).references as unknown[]).length, 0);
+    assert.equal((onlyFact.pack_receipt as JsonObject).total_items, 1); assert.equal((onlyFact.codebase as JsonObject).status, "moved");
   } finally { f.close(); }
 });
 

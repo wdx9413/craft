@@ -56,7 +56,7 @@ export function compactContextResponse(value: JsonObject): JsonObject {
     receipt: pick(receipt, ["id", "scope", "scope_access", "partial", "partial_reasons", "members", "retrieval_members", "retrieval_adapter_id", "total_items", "total_used_chars", "omitted_count", "deduplicated_count", "deduplicated_refs_omitted_count"]),
     working_set: pick(workingSet, ["id", "source_receipt_id", "omitted_count", "host_items", "host_used_chars"]),
     pack_receipt: pick(packReceipt, ["id", "scope", "task_kind", "partial", "partial_reasons", "max_items", "max_chars", "total_items", "total_used_chars"]),
-    codebase: pick(codebase, ["status", "reason", "failure_code", "failure_stage", "workspace_id", "index_id", "checkpoint_id", "omitted_files", "budget_omitted_count", "query_omitted_count", "budget_rebalanced", "analysis_confidence", "references"]),
+    codebase: pick(codebase, ["status", "install", "message", "reason", "failure_code", "failure_stage", "workspace_id", "index_id", "checkpoint_id", "omitted_files", "budget_omitted_count", "query_omitted_count", "budget_rebalanced", "analysis_confidence", "references"]),
     injection_measurement: pick(injection, ["measurement_scope", "serialized_chars", "estimated_tokens", "tokenizer", "exact", "host_measured_tokens"]),
     host_execution_authority: value.host_execution_authority ?? false,
   };

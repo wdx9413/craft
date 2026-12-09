@@ -7,7 +7,7 @@ import { CRAFT_RELEASE_VERSION } from "../../core/version.ts";
 
 const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 assert.deepEqual(JSON.parse(await readFile(join(root, "distribution-contract.json"), "utf8")), externalDistributionContract(), "distribution contract must be generated from ReleaseCatalog");
-assert.deepEqual(externalMarketplaceProducts().map(product => product.name), ["craft-context", "craft-datasec", "craft-usage", "craft-super-code"], "external products include independent Datasec hooks, Usage MCP, and the Super Code skill pack");
+assert.deepEqual(externalMarketplaceProducts().map(product => product.name), ["craft-context", "craft-datasec", "craft-usage", "craft-super-code", "craft-codebase"], "external products include independent Datasec hooks, Usage MCP, the Super Code skill pack, and the standalone Codebase SPA");
 for (const path of ["marketplace.json", ".agents/plugins/marketplace.json"]) {
   const actual = JSON.parse(await readFile(join(root, path), "utf8")) as { version?: string; plugins?: Array<{ name?: string; source?: { path?: string } }> };
   assert.equal(actual.version, CRAFT_RELEASE_VERSION, `${path} release mismatch`);

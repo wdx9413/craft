@@ -154,7 +154,7 @@ test("Context public MCP composes its members and Runtime SDK and Workbench dele
   let runtime: Awaited<ReturnType<typeof openCapabilityService>> | undefined;
   try {
     assert(context.server.tools.some(tool => tool.name === "craft_context_open"));
-    assert(context.server.tools.some(tool => tool.name === "craft_codebase_symbol_find"));
+    assert(!context.server.tools.some(tool => tool.name.startsWith("craft_codebase_")), "Context Agent must not expose Codebase tools");
     runtime = await openCapabilityService("runtime", env);
     assert.equal(routeOwnedService(runtime.service), runtime.service);
     const memory = runtime.service.memoryCaptureUserStatement({ memory_id: "routed-memory", content: "I prefer short fixture explanations.",
@@ -171,11 +171,11 @@ test("Context public MCP composes its members and Runtime SDK and Workbench dele
     assert.equal(discovery.failed_ingests, 0, "the Knowledge owner must resolve the project root in its own scope catalog before ingesting");
     assert(Number(discovery.sources_ingested) > 0);
     assert.match(JSON.stringify(open), /routed-memory/u);
-    const indexed = await context.server.handle({ jsonrpc: "2.0", id: "code", method: "tools/call", params: { name: "craft_context_open", arguments: {
-      project_root: project, query: "verifyFixture code", include_codebase: true, response_detail: "full", max_tokens: 5000,
+    const scoped = await context.server.handle({ jsonrpc: "2.0", id: "code", method: "tools/call", params: { name: "craft_context_open", arguments: {
+      project_root: project, query: "verifyFixture code", include_global: true, response_detail: "full", max_tokens: 5000,
     } } });
-    assert.equal((indexed?.result as JsonObject).isError, false, JSON.stringify(indexed));
-    assert.match(JSON.stringify(indexed), /"status":"ready"/u);
+    assert.equal((scoped?.result as JsonObject).isError, false, JSON.stringify(scoped));
+    assert.doesNotMatch(JSON.stringify(scoped), /"codebase":\{"status":"ready"/u, "Context must not auto-index Codebase");
     const knowledge = runtime.service.ownerServices.get("knowledge")!;
     knowledge.knowledgeMemoryInstallBuiltins();
     const evidence = knowledge.evidenceRecord({ source_type: "program", confidence: "bounded", claim: "Synthetic fixture input." });
@@ -384,9 +384,9 @@ test("a standalone Context without members reports unavailable without creating 
   const project = mkdtempSync(join(tmpdir(), "craft-context-empty-project-"));
   const context = await openCapabilityService("context", { CRAFT_DATA_DIR: root, CRAFT_CONTEXT_MEMBERS: "" });
   try {
-    const result = await context.service.contextOpen({ project_root: project, query: "fixture code", include_codebase: true });
+    const result = await context.service.contextOpen({ project_root: project, query: "fixture code" });
     assert.equal(result.partial, true);
-    assert.equal((result.codebase as JsonObject).status, "unavailable");
+    assert.equal((result.codebase as JsonObject).status, "moved");
     assert.equal((result.knowledge_source_discovery as JsonObject).status, "unavailable");
     for (const kind of ["knowledge_source", "codebase_index", "craft_note"]) assert.equal(context.store.count(kind), 0);
     const app = new WorkbenchWebApp(context.service, "fixture", "http://127.0.0.1:4173");

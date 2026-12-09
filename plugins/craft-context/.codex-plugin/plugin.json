@@ -1,7 +1,7 @@
 {
   "name": "craft-context",
   "version": "0.27.0",
-  "description": "Complete Knowledge, Memory, Experience, and Codebase tools in one Craft entry point",
+  "description": "Complete Knowledge, Memory, Experience, and Notes tools in one Craft entry point",
   "author": {
     "name": "wdx9413"
   },
@@ -19,8 +19,8 @@
   "mcpServers": "./.mcp.json",
   "interface": {
     "displayName": "Craft Context",
-    "shortDescription": "One complete entry point for Craft Knowledge, Memory, Experience, and Codebase.",
-    "longDescription": "Expose the full supported Knowledge, Memory, Experience, and read-only Codebase MCP tool surfaces through one plugin. Context resolution still produces bounded receipts; Codebase operations remain explicit and snapshot-pinned. The plugin does not grant execution authority or silently import private chat history.",
+    "shortDescription": "One complete entry point for Craft Knowledge, Memory, and Experience.",
+    "longDescription": "Expose the full supported Knowledge, Memory, and Experience MCP tool surfaces through one plugin. Context resolution still produces bounded receipts. The plugin does not grant execution authority or silently import private chat history.",
     "developerName": "wdx9413",
     "category": "Productivity",
     "brandColor": "#000000",
@@ -30,9 +30,7 @@
       "Complete Knowledge tools",
       "Complete Memory tools",
       "Complete Experience tools",
-      "Read-only Codebase tools",
-      "Unified context resolution",
-      "Repository indexing"
+      "Unified context resolution"
     ]
   },
   "hooks": "./hooks/codex-hooks.json"

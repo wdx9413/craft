@@ -299,6 +299,7 @@ export function createActionHandlers(service: CraftService, mountedComponent?: C
       craft_experience_scenario_classification_request_get: (a) => service.experienceScenarioClassificationRequestGet(a),
       craft_experience_scenario_classification_request_complete: (a) => service.experienceScenarioClassificationRequestComplete(a),
       craft_codebase_repository_ensure: (a) => service.codebaseRepositoryEnsure(a),
+      craft_codebase_usage_report: (a) => service.codebaseUsageReport(a),
       craft_component_readiness_get: (a) => service.componentReadinessGet(a, mountedComponent),
       craft_component_diagnose: (a) => service.componentDiagnose(a, mountedComponent),
       craft_activation_proof_doctor: (a) => service.activationProofDoctor(a),

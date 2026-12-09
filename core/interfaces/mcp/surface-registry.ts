@@ -63,7 +63,7 @@ export const COMPONENT_SURFACES: Readonly<Record<string, RegExp>> = {
   // Codebase is a read-only structural capability, not a cognitive Context
   // member.  Its standalone product exposes only explicit activation, index,
   // and snapshot-pinned query tools.
-  "component-codebase": new RegExp(`${CODEBASE_OWNS.source}|^craft_codebase_(?:asset_inspect|asset_restore|repository_ensure|workspace_open|refresh)$`),
+  "component-codebase": new RegExp(`${CODEBASE_OWNS.source}|^craft_codebase_(?:asset_inspect|asset_restore|repository_ensure|workspace_open|refresh|usage_report)$`),
 };
 
 /**
@@ -165,18 +165,17 @@ export function surfaceToolNames(surface: string, activeTools: readonly Tool[], 
       "craft_notes_candidate_list", "craft_notes_qualification_run", "craft_notes_confirm", "craft_notes_resolve", "craft_notes_revoke",
       ...activeTools.filter(tool => ["craft_self_evolution_record", "craft_self_evolution_promote_project", "craft_self_evolution_promote_global", "craft_self_evolution_lookup", "craft_self_evolution_status", "craft_self_evolution_dreaming", "craft_self_evolution_acceptance_report", "craft_self_evolution_feedback_bound", "craft_self_evolution_world_model", "craft_self_evolution_scenario", "craft_self_evolution_notes", "craft_context_markdown_export", "craft_context_markdown_view", "craft_context_markdown_browse"].includes(tool.name)).map(tool => tool.name),
     ]);
-    const codebase = COMPONENT_SURFACES["component-codebase"]!;
-    const direct = activeTools.filter(tool => names.has(tool.name) || codebase.test(tool.name)).map(tool => tool.name);
+    const direct = activeTools.filter(tool => names.has(tool.name)).map(tool => tool.name);
     const passthrough = SYSCALL_PASSTHROUGH.filter(name => activeTools.some(tool => tool.name === name));
     return [...new Set([...direct, ...SYSCALL_VERBS, ...passthrough])];
   }
   if (surface === "component-context-complete") {
     const names = new Set(["craft_info", "craft_session_closeout", "craft_context_open", "craft_context_interaction_authority_status", "craft_context_interaction_authority_resolve", "craft_context_tools_discover", "craft_notes_context_resolve", "craft_notes_qualification_run", "craft_context_doctor", "craft_context_usage_statusline", "craft_capability_iteration_plan", "craft_capability_iteration_gaps", "craft_lsp_readiness", "craft_learning_cycle_task_evidence_list", ...activeTools.filter(tool => ["craft_self_evolution_record", "craft_self_evolution_promote_project", "craft_self_evolution_promote_global", "craft_self_evolution_lookup", "craft_self_evolution_status", "craft_self_evolution_dreaming", "craft_self_evolution_acceptance_report", "craft_self_evolution_feedback_bound", "craft_self_evolution_world_model", "craft_self_evolution_scenario", "craft_self_evolution_notes", "craft_context_markdown_export", "craft_context_markdown_view", "craft_context_markdown_browse"].includes(tool.name)).map(tool => tool.name), ...Object.values(DAILY_COMPONENT_TOOLS).flat(), ...ASYNC_KNOWLEDGE_EVALUATION_TOOLS]);
-    const components = ["component-knowledge", "component-memory", "component-experience", "component-codebase"] as const;
+    const components = ["component-knowledge", "component-memory", "component-experience"] as const;
     return activeTools.filter(tool => names.has(tool.name) || components.some(component => COMPONENT_SURFACES[component].test(tool.name))).map(tool => tool.name);
   }
   if (surface === "component-context-daily") {
-    const names = new Set(["craft_info", "craft_session_closeout", "craft_context_open", "craft_context_interaction_authority_status", "craft_context_interaction_authority_resolve", "craft_context_tools_discover", "craft_notes_context_resolve", "craft_context_doctor", "craft_context_usage_statusline", "craft_capability_iteration_plan", "craft_capability_iteration_gaps", "craft_lsp_readiness", "craft_knowledge_session_evidence_record", "craft_knowledge_evaluation_case_list", "craft_knowledge_evaluation_run_get", ...Object.values(DAILY_COMPONENT_TOOLS).flat(), ...surfaceToolNames("component-codebase", activeTools, coreToolNames)]);
+    const names = new Set(["craft_info", "craft_session_closeout", "craft_context_open", "craft_context_interaction_authority_status", "craft_context_interaction_authority_resolve", "craft_context_tools_discover", "craft_notes_context_resolve", "craft_context_doctor", "craft_context_usage_statusline", "craft_capability_iteration_plan", "craft_capability_iteration_gaps", "craft_lsp_readiness", "craft_knowledge_session_evidence_record", "craft_knowledge_evaluation_case_list", "craft_knowledge_evaluation_run_get", ...Object.values(DAILY_COMPONENT_TOOLS).flat()]);
     return activeTools.filter(tool => names.has(tool.name)).map(tool => tool.name);
   }
   if (surface === "component-experience-worker" || surface === "component-knowledge-worker") {

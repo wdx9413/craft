@@ -33,32 +33,42 @@ test("the compact Context Agent product negotiates through Codex, Claude and por
         assert(list.tools.some((tool: { name: string }) => tool.name === name));
         assert.equal((await exchange(launch, "tools/call", { name, arguments: info ? {} : { component: selected } })).isError, false);
         if (selected === "context") {
-          for (const name of ["craft_context_open", "craft_context_tools_discover", "craft_knowledge_search", "craft_memory_capture_observed_fact", "craft_run", "craft_codebase_impact_query"])
+          for (const name of ["craft_context_open", "craft_context_tools_discover", "craft_knowledge_search", "craft_memory_capture_observed_fact", "craft_run"])
             assert(list.tools.some((tool: { name: string }) => tool.name === name), `Context Agent must expose ${name}`);
+          assert(!list.tools.some((tool: { name: string }) => tool.name.startsWith("craft_codebase_")), "Context Agent must not expose Codebase tools");
           for (const name of ["craft_knowledge_claim_save", "craft_memory_ledger_transition", "craft_procedure_host_control"])
             assert(!list.tools.some((tool: { name: string }) => tool.name === name), `Context Agent must route ${name} on demand`);
-          for (const member of ["knowledge", "memory", "experience", "codebase"]) assert(readFileSync(join(directory, "skills/craft-context/references", `craft-${member}`, "SKILL.md"), "utf8").length);
+          for (const member of ["knowledge", "memory", "experience"]) assert(readFileSync(join(directory, "skills/craft-context/references", `craft-${member}`, "SKILL.md"), "utf8").length);
         }
       }
     }
   } finally { rmSync(data, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); }
 });
 
-test("marketplace publishes one context plugin and keeps shared repository indexing deterministic", async () => {
+test("marketplace publishes one context plugin and standalone Codebase keeps indexing deterministic", async () => {
   const externals = externalMarketplaceProducts();
   assert(externals.some(product => product.name === "craft-context"));
+  assert(externals.some(product => product.name === "craft-codebase" && product.surface === "component-codebase"));
   assert.equal(existsSync(join(root, "plugins", "craft-context", "dsh")), false, "DSH payloads are not part of the marketplace package");
   const temporary = mkdtempSync(join(tmpdir(), "craft-context-package-"));
   const repository = join(temporary, "repo"); mkdirSync(repository); execFileSync("git", ["-C", repository, "init", "-q"]); writeFileSync(join(repository, "a.ts"), "export function alpha() {}\n");
   try {
-    const launch = { command: process.execPath, args: [join(root, "plugins/craft-context/dist/plugin/craft-mcp.cjs"), "--product", "context"], env: { ...process.env, CRAFT_DATA_DIR: join(temporary, "data"), CRAFT_CONTINUOUS_LEARNING: "0" } };
-    const first = await exchange(launch, "tools/call", { name: "craft_context_open", arguments: { project_root: repository, query: "alpha" } });
-    const second = await exchange(launch, "tools/call", { name: "craft_context_open", arguments: { project_root: repository, query: "alpha" } });
-    assert.equal(first.structuredContent.codebase.index_id, second.structuredContent.codebase.index_id);
+    const contextLaunch = { command: process.execPath, args: [join(root, "plugins/craft-context/dist/plugin/craft-mcp.cjs"), "--product", "context"], env: { ...process.env, CRAFT_DATA_DIR: join(temporary, "data"), CRAFT_CONTINUOUS_LEARNING: "0" } };
+    const contextList = await exchange(contextLaunch, "tools/list");
+    assert(!contextList.tools.some((tool: { name: string }) => tool.name.startsWith("craft_codebase_")), "Context Agent must not expose Codebase tools");
+    const launch = { command: process.execPath, args: [join(root, "plugins/craft-codebase/dist/plugin/craft-mcp.cjs"), "--product", "codebase"], env: { ...process.env, CRAFT_DATA_DIR: join(temporary, "data"), CRAFT_CONTINUOUS_LEARNING: "0" } };
+    const ensure = async (target: typeof launch) => {
+      const list = await exchange(target, "tools/list");
+      assert(list.tools.some((tool: { name: string }) => tool.name === "craft_codebase_repository_ensure"), "standalone Codebase must expose repository_ensure");
+      return (await exchange(target, "tools/call", { name: "craft_codebase_repository_ensure", arguments: { project_root: repository } })).structuredContent;
+    };
+    const first = await ensure(launch);
+    const second = await ensure(launch);
+    assert.equal(first.index_id, second.index_id);
     const cold = { ...launch, env: { ...launch.env, CRAFT_DATA_DIR: join(temporary, "fresh-data") } };
-    const coldFirst = await exchange(cold, "tools/call", { name: "craft_context_open", arguments: { project_root: repository, query: "alpha" } });
-    const coldSecond = await exchange(cold, "tools/call", { name: "craft_context_open", arguments: { project_root: repository, query: "alpha" } });
-    assert.equal(coldFirst.structuredContent.codebase.index_id, coldSecond.structuredContent.codebase.index_id);
+    const coldFirst = await ensure(cold);
+    const coldSecond = await ensure(cold);
+    assert.equal(coldFirst.index_id, coldSecond.index_id);
   } finally { rmSync(temporary, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); }
 });
 

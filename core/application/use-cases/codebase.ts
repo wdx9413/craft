@@ -2,6 +2,7 @@ import type { CraftService } from "../craft-service.ts";
 import type { JsonObject } from "../../infrastructure/store.ts";
 import { resolve } from "node:path";
 import { ensureRepository, openContext } from "./repository-context.ts";
+import { codebaseUsageReport } from "./codebase-usage.ts";
 
 /**
  * Application seam for the optional read-only Codebase capability.
@@ -35,6 +36,7 @@ declare module "../craft-service.ts" {
     codebaseDiagnosticsFind(args: JsonObject): Promise<JsonObject>;
     codebaseImpactQuery(args: JsonObject): JsonObject;
     codebaseContextSlice(args: JsonObject): JsonObject;
+    codebaseUsageReport(args: JsonObject): Promise<JsonObject>;
   }
 }
 
@@ -76,4 +78,5 @@ export function installCodebaseMethods(serviceClass: typeof CraftService): void 
   serviceClass.prototype.codebaseDiagnosticsFind = function (args) { return this.codebase.diagnostics(args); };
   serviceClass.prototype.codebaseImpactQuery = function (args) { return this.codebase.impact(args); };
   serviceClass.prototype.codebaseContextSlice = function (args) { return this.codebase.contextSlice(args); };
+  serviceClass.prototype.codebaseUsageReport = function (args) { return codebaseUsageReport(args, this.serviceEnvironment); };
 }

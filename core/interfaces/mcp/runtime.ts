@@ -16,7 +16,7 @@ import { mcpStorageLaunch } from "./owned-storage.ts";
 import { MCP_PRODUCT_SURFACES, productSurfaceOf } from "./product-launch.ts";
 
 export const DEFAULT_RUNTIME_MEMBERS = STORAGE_OWNERS.filter(owner => owner !== "runtime").join(",");
-export const DEFAULT_CONTEXT_MEMBERS = STORAGE_OWNERS.filter(owner => owner !== "context").join(",");
+export const DEFAULT_CONTEXT_MEMBERS = "knowledge,memory,experience,notes,eval,runtime";
 
 export async function openCapabilityService(owner: string, environment = process.env): Promise<{ service: CraftService; store: CraftStore; mode: string; close: () => void }> {
   return openServiceRuntime(productSurfaceOf(owner), { ...environment, CRAFT_STORAGE_OWNER: owner });
@@ -57,7 +57,7 @@ async function openServiceRuntime(mode: string, environment = process.env, inclu
       }
     }
     const dependencies: Readonly<Record<StorageOwner, readonly StorageOwner[]>> = {
-      context: ["knowledge", "memory", "experience", "eval", "notes", "codebase", "runtime"],
+      context: ["knowledge", "memory", "experience", "eval", "notes", "runtime"],
       runtime: ["knowledge", "memory", "experience", "eval", "notes", "codebase", "context"],
       knowledge: ["eval", "runtime", "context"], memory: ["runtime", "context"], notes: ["runtime", "context"], codebase: ["runtime", "context"], experience: ["eval", "context", "knowledge", "memory", "runtime"], eval: ["experience", "context", "knowledge", "runtime"],
     };

@@ -4,7 +4,7 @@ import { PROJECT_BOUND_EXPERIENCE_TOOL_NAMES, PROJECT_EVOLUTION_TOOL_NAMES } fro
 
 export type Tool = { name: string; description: string; inputSchema: JsonObject; annotations?: JsonObject };
 export type ParamType = "boolean" | "integer" | "number" | "object" | "array" | "string";
-export const CONTEXT_TOOL_INTENTS = ["recall", "knowledge", "memory", "experience", "code", "code-analysis", "evolution"] as const;
+export const CONTEXT_TOOL_INTENTS = ["recall", "knowledge", "memory", "experience", "evolution"] as const;
 
 /**
  * Parameter types are inferred from the parameter *name*, not declared per tool. That

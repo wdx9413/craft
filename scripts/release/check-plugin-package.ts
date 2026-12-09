@@ -65,7 +65,7 @@ for (const product of componentProducts) {
   await access(join(componentRoot, "dist", "plugin", "craft-typescript-version.json"));
   await access(join(componentRoot, "dist", "plugin", "craft-typescript-LICENSE.txt"));
   await access(join(componentRoot, "dist", "plugin", "craft-typescript-NOTICE.txt"));
-  if (name === "craft-context") {
+  if (name === "craft-codebase") {
     await access(join(componentRoot, "scripts", "codebase", "analyzers", "python-control-flow.py"));
     await access(join(componentRoot, "scripts", "codebase", "analyzers", "python-data-flow.py"));
     await access(join(componentRoot, "scripts", "codebase", "analyzers", "AnalyzeJava.java"));
@@ -119,7 +119,7 @@ for (const product of componentProducts) {
   assert.equal(manifest.hooks, hookMember ? "./hooks/hooks.json" : undefined);
   assert.deepEqual(manifest.mcpServers[name]?.args.slice(-2), ["--product", name.replace("craft-", "")]);
   if (name === "craft-context") {
-    for (const member of ["craft-codebase", "craft-knowledge", "craft-memory", "craft-experience"])
+    for (const member of ["craft-knowledge", "craft-memory", "craft-experience"])
       await access(join(root, "plugins", name, "skills", "craft-context", "references", member, "SKILL.md"));
     await access(join(root, "plugins", name, "skills", "craft-context", "references", "craft-experience", "assets", "learning-adapter", "adapter.example.json"));
     const closeoutSource = await readFile(join(root, "skills", "craft-session-closeout", "SKILL.md"), "utf8");

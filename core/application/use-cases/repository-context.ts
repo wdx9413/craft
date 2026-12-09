@@ -7,13 +7,14 @@ import { repositoryRoot } from '@craft/capability-codebase/repository-files';
 import { ContextBudget, DEFAULT_CONTEXT_MAX_CHARS, DEFAULT_CONTEXT_MAX_ITEMS, contextAssetMatches, contextAssetRef, requiredContextRef } from 'craft-common-base/context-assets';
 import { estimateTokens } from "../../token-budget.ts";
 import { CraftOperationError } from "../../operation-error.ts";
-import { codebaseFailureDiagnostic } from "./codebase-failure.ts";
 import { operationErrorCode } from 'craft-common-log/operation';
 import { selfEvolutionLookupForContext } from "../../self-evolution/tools.ts";
 import { bindUserMemoryAccess } from "../../user-memory-scope.ts";
 
 export { ensureRepository } from '@craft/capability-codebase/repository-onboarding';
 import { ensureRepository } from '@craft/capability-codebase/repository-onboarding';
+
+const CODEBASE_MOVED: JsonObject = { status: "moved", install: "craft-codebase", message: "Codebase material has moved to the standalone craft-codebase capability." };
 
 export async function openContext(service: CraftService, args: JsonObject): Promise<JsonObject> {
   args = bindUserMemoryAccess(service.serviceEnvironment, args);
@@ -29,7 +30,6 @@ export async function openContext(service: CraftService, args: JsonObject): Prom
       maximum_items: DEFAULT_CONTEXT_MAX_ITEMS, maximum_chars: DEFAULT_CONTEXT_MAX_CHARS,
     });
   }
-  const codebaseService = service.ownerServices.get("codebase") ?? (service.capabilityOwned ? undefined : service);
   const knowledgeService = service.ownerServices.get("knowledge") ?? (service.capabilityOwned ? undefined : service);
   const notesService = service.ownerServices.get("notes") ?? (service.capabilityOwned ? undefined : service);
   const taskKind = args.task_kind ?? (/review|bug|debug|code|开发|代码|修复|排查|重构|测试/iu.test(args.query) ? "code" : "general");
@@ -39,8 +39,7 @@ export async function openContext(service: CraftService, args: JsonObject): Prom
   try { required = ((args.required_refs ?? []) as unknown[]).map(requiredContextRef); }
   catch { throw new CraftOperationError("INVALID_INPUT", "input_validation", "required_refs contains an invalid reference", { field: "required_refs" }); }
   const codeRequired = required.filter(ref => ref.member === "codebase");
-  const codeRelevant = ["code", "review", "debug", "development"].includes(String(taskKind)) || codeRequired.length > 0;
-  const loadCodebase = args.include_codebase ?? codeRelevant;
+  if (codeRequired.length) throw new CraftOperationError("REQUIRED_MATERIAL_UNAVAILABLE", "codebase_projection", "Required Codebase material is unavailable; install craft-codebase and use its tools instead", { member: "codebase", reason: "moved", install: "craft-codebase", message: CODEBASE_MOVED.message });
   const { root } = repositoryRoot(args.project_root);
   const identity = service.scopeIdentityResolveProject({ project_root: root }).identity as JsonObject;
   const scope = identity.canonical_scope as JsonObject;
@@ -69,24 +68,13 @@ export async function openContext(service: CraftService, args: JsonObject): Prom
     knowledgeSourceDiscovery = { status: "unavailable", reason: "project_source_discovery_failed",
       failure_code: error instanceof CraftOperationError ? error.code : operationErrorCode(error), sources_registered: 0, sources_ingested: 0, candidates_created: 0 };
   }
-  let codebase: JsonObject;
-  try { if (loadCodebase && !codebaseService) throw new Error("codebase owner is unavailable"); codebase = loadCodebase ? observeOperation(service.store, "codebase", "repository_ensure", { project_root: root, index_depth: args.index_depth }, () => codebaseService!.codebaseRepositoryEnsure({ project_root: root, index_depth: args.index_depth, query: args.query })) : { status: "skipped", reason: "not_requested" }; }
-  catch (error) { codebase = { status: "unavailable", reason: "repository_index_failed", ...codebaseFailureDiagnostic(error) }; }
-  if (codeRequired.length && codebase.status !== "ready") throw new CraftOperationError("REQUIRED_MATERIAL_UNAVAILABLE", "codebase_projection", "Required Codebase material is unavailable", { member: "codebase", reason: codebase.reason });
+  const codebase: JsonObject = { ...CODEBASE_MOVED };
   const controls = Object.fromEntries(["source_ids", "memory_ids", "retrieval_adapter_id", "allow_restricted", "principal_id", "principal_ids", "tenant_id", "cognitive_purpose", "user_scope_id", "team_scope_id", "organization_scope_id", "session_scope_id", "session_host", "session_host_verified", "include_global", "include_working_notes", "now", "task_id", "session_id", "turn_id", "history_refs", "state_refs", "program_memory_scope_id"].filter(key => args[key] !== undefined).map(key => [key, args[key]]));
   const defaultMembers = String(taskKind) === "knowledge" ? ["knowledge"] : ["knowledge", "memory", "experience", "history", "state"];
   const requiredMemberNames = required.map(ref => String(ref.member)).filter(member => ["knowledge", "memory", "experience", "history", "state"].includes(member));
   if (Array.isArray(args.memory_ids) && args.memory_ids.length > 0) requiredMemberNames.push("memory");
   for (const member of ["history", "state"]) if (Array.isArray(args[`${member}_refs`]) && (args[`${member}_refs`] as unknown[]).length > 0) requiredMemberNames.push(member);
   const selectedMembers = args.members ?? [...new Set([...defaultMembers, ...requiredMemberNames])];
-  const codeFirst = ["code", "review", "debug", "development"].includes(String(taskKind)) || codeRequired.length > 0;
-  // Keep one fallback candidate while bounding retrieval to the shared budget.
-  // Required references remain eligible even when they exceed this optional
-  // window; the budget gate below still validates them.
-  const projectionLimit = Math.max(maxItems + 1, codeRequired.length);
-  const projection = codebase.status === "ready" ? codebaseService!.codebase.contextProjection({ workspace_id: codebase.workspace_id, index_id: codebase.index_id, query: args.query, limit: projectionLimit, required_refs: codeRequired, scope }) : null;
-  const queryOmitted = Number(projection?.query_omitted_count ?? 0);
-  const candidates = (projection?.candidates ?? []) as JsonObject[];
   // Notes are a bounded, scope-matched Context addition. Device + current-root
   // Directory Notes are eligible; File Notes require an explicit task-bound path
   // supplied by the Host. The registry returns only confirmed legacy/current Notes.
@@ -120,11 +108,11 @@ export async function openContext(service: CraftService, args: JsonObject): Prom
     }
   };
   const context = await service.contextWorkingSets.resolve({ ...controls, query: args.query, scope_kind: scope.kind, scope_id: scope.id,
-    max_chars: maxChars - noteBudget.chars, max_items: maxItems - noteBudget.items, required_refs: required, allow_partial: true, deduplicate: true,
-    members: selectedMembers, codebase_candidates: candidates, prefer_codebase: codeFirst });
+    max_chars: maxChars - noteBudget.chars, max_items: maxItems - noteBudget.items, required_refs: required.filter(ref => ref.member !== "codebase"), allow_partial: true, deduplicate: true,
+    members: selectedMembers, codebase_candidates: [], prefer_codebase: false });
   const receipt = context.receipt as JsonObject;
-  const references = context.codebase_references as JsonObject[];
-  const budgetOmitted = Number(context.codebase_budget_omitted_count), budgetRebalanced = context.codebase_budget_rebalanced;
+  const refs = context.codebase_references as JsonObject[];
+  const references: JsonObject[] = Array.isArray(refs) ? refs : [];
   const chars = Number(context.total_used_chars), items = Number(context.total_items);
   const reasons: string[] = [];
   const retrievalBudgetExhausted = context.skipped === true && context.reason === "context_budget_exhausted"
@@ -142,14 +130,8 @@ export async function openContext(service: CraftService, args: JsonObject): Prom
   if (knowledgeSourceDiscovery.status === "unavailable") reasons.push("knowledge_source_discovery_unavailable");
   else if (knowledgeSourceDiscovery.status !== "ready")
     reasons.push("knowledge_source_discovery_incomplete");
-  if (codebase.status === "unavailable") reasons.push("codebase_unavailable");
-  if (codebase.status === "ready" && Number((codebase.summary as JsonObject).unsupported_file_count) > 0) reasons.push("codebase_analyzer_unsupported_files");
-  if (Number(codebase.omitted_files ?? 0) > 0) reasons.push("codebase_files_omitted");
-  if (budgetOmitted > 0) reasons.push("codebase_budget_exhausted");
-  if (queryOmitted > 0) reasons.push("codebase_query_truncated");
-  codebase = { ...codebase, budget_omitted_count: budgetOmitted, query_omitted_count: queryOmitted, budget_rebalanced: budgetRebalanced };
   const assetRefs = [...context.asset_refs as JsonObject[], ...selectedNotes.map(note => ({ member: "craft_notes", id: note.id, version: note.version, scope, status: note.status }))];
-  const packIdentity = { scope, asset_refs: assetRefs, context_receipt_id: receipt?.id ?? null, working_set_id: (context.working_set as JsonObject).id, task_kind: taskKind, partial: reasons.length > 0, partial_reasons: reasons, codebase: { status: codebase.status, reason: codebase.reason ?? null, failure_code: codebase.failure_code ?? null, failure_stage: codebase.failure_stage ?? null, failure_details: codebase.failure_details ?? {}, index_id: codebase.index_id ?? null, checkpoint_id: codebase.checkpoint_id ?? null, omitted_files: codebase.omitted_files ?? 0, omitted_by_language: codebase.omitted_by_language ?? {}, budget_omitted_count: budgetOmitted, query_omitted_count: queryOmitted, references }, max_items: maxItems, max_chars: maxChars, total_items: items + selectedNotes.length, total_used_chars: chars + noteBudget.chars };
+  const packIdentity = { scope, asset_refs: assetRefs, context_receipt_id: receipt?.id ?? null, working_set_id: (context.working_set as JsonObject).id, task_kind: taskKind, partial: reasons.length > 0, partial_reasons: reasons, codebase: { ...codebase, references }, max_items: maxItems, max_chars: maxChars, total_items: items + selectedNotes.length, total_used_chars: chars + noteBudget.chars };
   const id = `context_pack_${stableDigest(packIdentity).slice(-24)}`;
   const alreadyEmitted = service.contextWorkingSets.emittedRefs({ ...args, scope_kind: scope.kind, scope_id: scope.id }, assetRefs);
   const novel = (member: string, item: JsonObject) => !alreadyEmitted.some(ref => contextAssetMatches(ref, contextAssetRef(member, item, scope)));
@@ -162,19 +144,17 @@ export async function openContext(service: CraftService, args: JsonObject): Prom
   const response = (packReceipt: JsonObject): JsonObject => {
     const contextStatus = receipt?.partial === true || retrievalBudgetExhausted ? "partial" : "resolved";
     const packStatus = reasons.length ? "partial" : "ready";
-    return { ...context, context_status: contextStatus, pack_status: packStatus, items: injectionItems, contributions: injectionContributions, craft_notes: selectedNotes, knowledge_source_discovery: knowledgeSourceDiscovery, self_evolution: selfEvolution, already_emitted_refs: alreadyEmitted, hook_reused: alreadyEmitted.length > 0, asset_refs: assetRefs, injection_measurement: { measurement_scope: "material_projection_excludes_protocol_envelope_and_host_history_bodies", serialized_chars: injection.length, estimated_tokens: estimatedTokens, tokenizer: "cjk_char_latin_four_char_estimate", exact: false, host_measured_tokens: null }, partial: reasons.length > 0, codebase: { ...codebase, analysis_confidence: (codebase.summary as JsonObject | undefined)?.certainty ?? null, references }, pack_receipt: packReceipt, host_execution_authority: false };
+    return { ...context, context_status: contextStatus, pack_status: packStatus, items: injectionItems, contributions: injectionContributions, craft_notes: selectedNotes, knowledge_source_discovery: knowledgeSourceDiscovery, self_evolution: selfEvolution, already_emitted_refs: alreadyEmitted, hook_reused: alreadyEmitted.length > 0, asset_refs: assetRefs, injection_measurement: { measurement_scope: "material_projection_excludes_protocol_envelope_and_host_history_bodies", serialized_chars: injection.length, estimated_tokens: estimatedTokens, tokenizer: "cjk_char_latin_four_char_estimate", exact: false, host_measured_tokens: null }, partial: reasons.length > 0, codebase: { ...codebase, references }, pack_receipt: packReceipt, host_execution_authority: false };
   };
   const priorPackReceipt = service.store.find("context_pack_receipt", id);
   if (priorPackReceipt) {
     assertContextReadCurrent(service.store, receipt, service.contextResolution.ownerStores);
-    if (projection) codebaseService!.codebase.assertContextProjectionCurrent(projection, references);
     assertNotesCurrent();
     if (priorPackReceipt.identity_digest !== identityDigest) throw new Error("Context Pack Receipt idempotency conflict");
     return response(priorPackReceipt);
   }
   return service.store.transaction(() => {
     assertContextReadCurrent(service.store, receipt, service.contextResolution.ownerStores);
-    if (projection) codebaseService!.codebase.assertContextProjectionCurrent(projection, references);
     assertNotesCurrent();
     const current = service.store.find("context_pack_receipt", id);
     if (current) {

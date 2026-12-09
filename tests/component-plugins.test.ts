@@ -64,18 +64,22 @@ test("the Context Agent and owned surfaces expose human-readable Markdown tools"
   }
 });
 
-test("the internal Context worker retains the complete component surfaces", () => {
+test("the internal Context worker retains the complete component surfaces without Codebase", () => {
   const context = new Set(surfaceToolNames("component-context-complete"));
-  for (const component of ["component-codebase", "component-knowledge", "component-memory", "component-experience"]) {
+  for (const component of ["component-knowledge", "component-memory", "component-experience"]) {
     const missing = surfaceToolNames(component).filter(name => !context.has(name));
     assert.deepEqual(missing, [], `craft-context must include every ${component} tool`);
   }
-  for (const name of ["craft_context_open", "craft_knowledge_source_register", "craft_knowledge_session_evidence_record", "craft_memory_ledger_transition", "craft_memory_promotion_run", "craft_notes_qualification_run", "craft_procedure_host_control", "craft_codebase_impact_query"])
+  for (const name of ["craft_context_open", "craft_knowledge_source_register", "craft_knowledge_session_evidence_record", "craft_memory_ledger_transition", "craft_memory_promotion_run", "craft_notes_qualification_run", "craft_procedure_host_control"])
     assert(context.has(name), `craft-context must expose ${name}`);
+  assert(![...context].some(name => name.startsWith("craft_codebase_")), "craft-context must not compose Codebase tools");
   assert(context.has("craft_knowledge_semantic_review_packet"), "craft-context must expose the exact Knowledge review packet");
   assert(context.has("craft_learning_cycle_task_evidence_list"), "the Context learning worker must reconcile archived session evidence");
   assert(!context.has("craft_verified_work_loop_prepare"), "the component composition must not widen to the entire Craft runtime");
   assert(!surfaceToolNames("component-context-agent").includes("craft_learning_cycle_task_evidence_list"), "the internal evidence query must stay off the user-facing Context Agent surface");
+  const codebase = new Set(surfaceToolNames("component-codebase"));
+  for (const name of ["craft_codebase_status", "craft_codebase_repository_ensure", "craft_codebase_impact_query"])
+    assert(codebase.has(name), `standalone Codebase must expose ${name}`);
 });
 
 test("standalone Knowledge daily surface keeps routine source work bounded and reserves adjudication for the managed surface", () => {
@@ -165,14 +169,14 @@ test("surface registry keeps generic quality and every bounded projection determ
   assert.deepEqual(resolveSurfaceToolNames("component-context-daily", [
     { name: "craft_info" }, { name: "craft_context_open" }, { name: "craft_knowledge_source_list" },
     { name: "craft_codebase_status" }, { name: "craft_unrelated" },
-  ] as never[], core), ["craft_info", "craft_context_open", "craft_knowledge_source_list", "craft_codebase_status"]);
+  ] as never[], core), ["craft_info", "craft_context_open", "craft_knowledge_source_list"]);
   const contextAgent = resolveSurfaceToolNames("component-context-agent", [
     { name: "craft_info" }, { name: "craft_context_open" }, { name: "craft_codebase_status" },
     { name: "craft_knowledge_search" }, { name: "craft_unrelated" },
   ] as never[], core);
   assert(contextAgent.includes("craft_run"));
   assert(contextAgent.includes("craft_describe"));
-  assert(contextAgent.includes("craft_codebase_status"));
+  assert(!contextAgent.includes("craft_codebase_status"));
   assert(!contextAgent.includes("craft_unrelated"));
   assert.throws(() => resolveSurfaceToolNames("not-a-surface", tools, core), /Unknown Craft MCP surface/);
 });
@@ -185,8 +189,9 @@ test("Context Agent fits the Host budget and routes scoped Knowledge, Memory, Ex
     const listed = ((await server.handle({ id: 1, method: "tools/list" }))?.result as JsonObject).tools as JsonObject[];
     const names = listed.map(tool => String(tool.name));
     assert(names.length <= 90, `Context Agent registers ${names.length} tools; Host limit is 90`);
-    for (const name of ["craft_context_open", "craft_context_tools_discover", "craft_knowledge_search", "craft_run", "craft_describe", "craft_codebase_impact_query"])
+    for (const name of ["craft_context_open", "craft_context_tools_discover", "craft_knowledge_search", "craft_run", "craft_describe"])
       assert(names.includes(name), `Context Agent must expose ${name}`);
+    assert(!names.some(name => name.startsWith("craft_codebase_")), "Context Agent must not expose Codebase tools");
     for (const name of ["craft_memory_capture_observed_fact", "craft_learning_cycle_finalize", "craft_knowledge_session_evidence_record",
       "craft_evidence_record", "craft_knowledge_claim_save", "craft_knowledge_semantic_review_packet", "craft_knowledge_host_review",
       "craft_notes_location_list_devices", "craft_notes_create_device", "craft_notes_observe_directory", "craft_notes_observe_file",

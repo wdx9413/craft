@@ -27,7 +27,7 @@ const PRODUCTS: readonly ProductDescriptor[] = [
   { name: "craft-knowledge", surface: "component-knowledge-daily", hookMember: "knowledge", category: "Developer Tools", external_marketplace: false },
   { name: "craft-memory", surface: "component-memory-daily", hookMember: "memory", category: "Developer Tools", external_marketplace: false },
   { name: "craft-experience", surface: "component-experience-daily", hookMember: "experience", category: "Developer Tools", external_marketplace: false },
-  { name: "craft-codebase", surface: "component-codebase", category: "Developer Tools", external_marketplace: false },
+  { name: "craft-codebase", surface: "component-codebase", category: "Developer Tools", external_marketplace: true },
   { name: "craft-notes", surface: "component-notes-owned", category: "Productivity", external_marketplace: false },
   { name: "craft-eval", surface: "component-eval-owned", category: "Developer Tools", external_marketplace: false },
   { name: "craft-runtime", surface: "component-runtime-owned", category: "Developer Tools", external_marketplace: false },

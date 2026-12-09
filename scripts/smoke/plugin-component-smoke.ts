@@ -30,19 +30,11 @@ async function smoke(name: string): Promise<void> {
   const manifest = JSON.parse(await readFile(join(pluginRoot, ".mcp.json"), "utf8"));
   const server = manifest.mcpServers[name];
   const data = await mkdtemp(join(tmpdir(), `${name}-smoke-`));
-  let contextCodebaseSummary: Record<string, unknown> | undefined;
-  const persistedCodebaseSummary = async (workspaceId: string, indexId: string): Promise<Record<string, unknown> | undefined> => {
-    const codebase = await openCapabilityService("codebase", { ...process.env, CRAFT_DATA_DIR: data });
-    try {
-      const state = codebase.store.list("codebase_repository_state", 100, item =>
-        item.workspace_id === workspaceId && item.index_id === indexId)[0];
-      return state?.summary as Record<string, unknown> | undefined;
-    } finally { codebase.close(); }
-  };
   const repo = join(data, "repo");
-  if (name === "craft-codebase" || name === "craft-context") {
+  const isCodebase = name === "craft-codebase";
+  if (isCodebase) {
     // Pre-create the owner catalog before the MCP child starts so both processes see the same storage layout.
-    const owner = await openCapabilityService(name === "craft-context" ? "context" : "codebase", { ...process.env, CRAFT_DATA_DIR: data });
+    const owner = await openCapabilityService("codebase", { ...process.env, CRAFT_DATA_DIR: data });
     owner.close();
     await mkdir(repo);
     execFileSync("git", ["-C", repo, "init", "-q"]);
@@ -101,12 +93,12 @@ async function smoke(name: string): Promise<void> {
     };
     const expectedDailyTool = name === "craft-codebase" ? "craft_codebase_status" : name === "craft-context" ? "craft_context_open" : ["craft-knowledge", "craft-memory", "craft-experience"].includes(name) ? "craft_component_readiness_get" : "craft_info";
     const callTool = name === "craft-codebase" ? "craft_codebase_repository_ensure" : expectedDailyTool;
-    const callArguments = name === "craft-codebase" ? { project_root: repo, index_depth: "semantic" }
-      : name === "craft-context" ? { project_root: repo, query: "Codebase MCP full semantic index smoke", index_depth: "semantic", max_items: 1 }
+    const callArguments = isCodebase ? { project_root: repo, index_depth: "semantic" }
+      : name === "craft-context" ? { project_root: root, query: "Context Agent smoke", max_items: 1 }
       : expectedDailyTool === "craft_component_readiness_get" ? { component: name.replace("craft-", "") } : {};
     // The real-repository semantic index covers more than 700 supported files.
     // This timeout guards a stuck child; it is not a user-facing latency budget.
-    const timeoutMs = name === "craft-context" ? 120_000 : 5_000;
+    const timeoutMs = isCodebase ? 120_000 : name === "craft-context" ? 30_000 : 5_000;
     const initialized = await request("initialize", { protocolVersion: MCP_PREFERRED_PROTOCOL_VERSION }, timeoutMs);
     const listed = await request("tools/list", undefined, timeoutMs);
     const result = await request("tools/call", { name: callTool, arguments: callArguments }, timeoutMs);
@@ -117,16 +109,16 @@ async function smoke(name: string): Promise<void> {
     assert(tools.some((tool) => tool.name === expectedDailyTool));
     assert(tools.some((tool) => tool.name === callTool));
     if (name === "craft-context") {
-      for (const required of ["craft_context_tools_discover", "craft_memory_capture_observed_fact", "craft_run", "craft_codebase_impact_query"]) {
+      for (const required of ["craft_context_tools_discover", "craft_memory_capture_observed_fact", "craft_run"]) {
         assert(tools.some(tool => tool.name === required), `Context Agent is missing ${required}`);
       }
+      assert(!tools.some(tool => tool.name.startsWith("craft_codebase_")), "Context Agent must not expose Codebase tools");
       const discover = async (intent: string) => {
         const response = await request("tools/call", { name: "craft_context_tools_discover", arguments: { intent } }, timeoutMs);
         assert.equal(response.error, undefined, `Context ${intent} discovery failed: ${JSON.stringify(response.error)}`);
         assert.equal(response.result?.isError, false, `Context ${intent} discovery failed: ${JSON.stringify(response.result)}`);
         return response.result.structuredContent as { tools: Array<{ name: string; annotations?: { readOnlyHint?: boolean }; syscall_route?: { tool: string } }>; schema_estimated_tokens: number };
       };
-      const core = await discover("code"), analysis = await discover("code-analysis");
       const knowledge = await discover("knowledge"), experience = await discover("experience"), memory = await discover("memory");
       for (const required of ["craft_knowledge_bootstrap_install", "craft_knowledge_source_list", "craft_knowledge_source_register", "craft_knowledge_source_ingest",
         "craft_evidence_record", "craft_knowledge_claim_save", "craft_knowledge_claim_get", "craft_knowledge_claim_list",
@@ -142,24 +134,17 @@ async function smoke(name: string): Promise<void> {
         assert(experience.tools.some(tool => tool.name === required), `Experience discovery is missing ${required}`);
       for (const profile of [knowledge, experience, memory]) {
         assert(profile.tools.every(tool => tool.syscall_route?.tool === "craft_run"), "discovered operations must include an executable route");
+        assert(!profile.tools.some(tool => tool.name.startsWith("craft_codebase_")), "Context discovery must not route Codebase tools");
       }
-      const names = (profile: typeof core) => profile.tools.filter((tool) => tool.name.startsWith("craft_codebase_")).map((tool) => tool.name).sort();
-      assert.deepEqual(names(core), ["craft_codebase_callers_find", "craft_codebase_callers_query", "craft_codebase_context_slice", "craft_codebase_impact_query",
-        "craft_codebase_relations_find", "craft_codebase_symbol_explore", "craft_codebase_symbol_find", "craft_codebase_symbol_read",
-        "craft_codebase_symbols_overview"].sort());
-      assert.deepEqual(names(analysis), [...names(core), "craft_codebase_control_flow_query", "craft_codebase_data_flow_query",
-        "craft_codebase_definition_find", "craft_codebase_diagnostics_find"].sort());
-      assert(core.tools.filter((tool) => tool.name.startsWith("craft_codebase_")).every((tool) => tool.annotations?.readOnlyHint === true));
-      assert(core.schema_estimated_tokens < analysis.schema_estimated_tokens, "core Codebase profile should use fewer estimated schema tokens");
     }
-    if (name === "craft-codebase" || name === "craft-context") {
+    if (isCodebase) {
       const impactTool = tools.find((tool) => tool.name === "craft_codebase_impact_query");
-      assert(impactTool, `${name}: missing bounded Codebase impact tool`);
-      assert.equal(impactTool.inputSchema?.properties?.direction?.type, "string", `${name}: impact direction is not exposed to Hosts`);
+      assert(impactTool, "standalone Codebase: missing bounded Codebase impact tool");
+      assert.equal(impactTool.inputSchema?.properties?.direction?.type, "string", "standalone Codebase: impact direction is not exposed to Hosts");
     }
     assert.equal(result.error, undefined, `${name}: ${JSON.stringify(result.error)}`);
     assert.equal(result.result?.isError, false, `${name}: ${JSON.stringify(result.result)}`);
-    if (name === "craft-codebase") {
+    if (isCodebase) {
       const ensured = result.result.structuredContent;
       assert.equal(ensured.status, "ready");
       assert.equal(ensured.summary.analyzer, "multi-language-static");
@@ -172,42 +157,15 @@ async function smoke(name: string): Promise<void> {
     if (name === "craft-context") {
       const opened = result.result.structuredContent;
       assert.equal(opened.context_status, "resolved");
-      assert.equal(opened.codebase?.status, "ready", JSON.stringify(opened.codebase));
-      assert(opened.codebase?.index_id);
-      assert(opened.codebase?.checkpoint_id);
-      contextCodebaseSummary = await persistedCodebaseSummary(opened.codebase.workspace_id, opened.codebase.index_id);
-      await rm(join(data, "config", "codebase-lsp.json"), { force: true });
-      const basicOpen = await request("tools/call", { name: "craft_context_open", arguments: {
-        project_root: root, query: "Verify bounded default Codebase context on the real repository", max_items: 1, max_chars: 1_000,
-      } }, 20_000);
-      assert.equal(basicOpen.result?.isError, false, JSON.stringify(basicOpen.result));
-      const basicCodebase = basicOpen.result.structuredContent.codebase;
-      assert.equal(basicCodebase.status, "ready", JSON.stringify(basicCodebase));
-      assert.equal(Object.hasOwn(basicCodebase, "summary"), false);
-      assert.equal(Object.hasOwn(basicCodebase, "source"), false);
-      const basicSummary = await persistedCodebaseSummary(basicCodebase.workspace_id, basicCodebase.index_id);
-      assert.equal(basicSummary?.analyzer, "craft-basic-symbols");
-      const largeOpen = await request("tools/call", { name: "craft_context_open", arguments: {
-        project_root: root, query: "Verify packaged Codebase context on the real multi-language repository", index_depth: "semantic", max_items: 1, max_chars: 1_000,
-      } }, timeoutMs);
-      assert.equal(largeOpen.error, undefined, `craft-context real-repository open failed: ${JSON.stringify(largeOpen.error)}`);
-      assert.equal(largeOpen.result?.isError, false, `craft-context real-repository open failed: ${JSON.stringify(largeOpen.result)}`);
-      const largeCodebase = largeOpen.result.structuredContent.codebase;
-      assert.equal(largeCodebase.status, "ready", JSON.stringify(largeCodebase));
-      assert.equal(Object.hasOwn(largeCodebase, "summary"), false, "Context must keep the full index summary out of model context");
-      const largeSummary = await persistedCodebaseSummary(largeCodebase.workspace_id, largeCodebase.index_id);
-      assert.equal(largeSummary?.analyzer, "multi-language-static");
-      assert(Number(largeSummary?.supported_file_count) >= 700,
-        `packaged Context must index the real repository beyond legacy graph budgets: ${JSON.stringify(largeSummary)}`);
-      assert(largeCodebase.checkpoint_id && largeCodebase.index_id, "large Context index must remain checkpoint-bound");
-      assert.equal(Object.hasOwn(largeCodebase, "source"), false, "large Context must not return source bodies");
+      // Context no longer composes Codebase: indexing/query smoke belongs to the standalone product.
+      assert(!JSON.stringify(opened).includes("codebase_index"), "Context Agent must not auto-index Codebase");
       // The first background tick reconciles storage; later learning stages are paced independently.
       const expectedWorkerCalls = new Set(["craft_knowledge_storage_reconcile"]);
       let observed = new Set<string>();
       let observedAll = new Set<string>();
       const context = await openCapabilityService("context", { ...process.env, CRAFT_DATA_DIR: data });
       try {
-        for (let attempt = 0; attempt < 100 && observed.size < expectedWorkerCalls.size; attempt++) {
+        for (let attempt = 0; attempt < 1_200 && observed.size < expectedWorkerCalls.size; attempt++) {
           const events = context.store.list("trace_event", 10_000);
           observedAll = new Set(events.map(event => String(event.operation_id)));
           observed = new Set([...observedAll].filter(operation => expectedWorkerCalls.has(operation)));
@@ -216,28 +174,28 @@ async function smoke(name: string): Promise<void> {
       } finally { context.close(); }
       assert.deepEqual(observed, expectedWorkerCalls, `packaged Context MCP must start its background learning pass; operations=${JSON.stringify([...observedAll].slice(0, 20))}; stderr=${childStderr}`);
     }
-    if (name === "craft-codebase" || name === "craft-context") {
+    if (isCodebase) {
       const body = result.result.structuredContent;
-      const codebase = name === "craft-context" ? body.codebase : body;
-      const summary = name === "craft-context" ? contextCodebaseSummary : codebase.summary;
+      const codebase = body;
+      const summary = codebase.summary;
       assert(summary);
       const languages = (summary.diagnostics as Array<{ languages: Array<{ analyzer: string; diagnostics: Record<string, unknown> }> }>)[0]!.languages;
       const go = languages.find(language => language.analyzer === "lsp-go")?.diagnostics;
-      assert(go, `${name}: packaged Go relation diagnostics are missing`);
+      assert(go, "standalone Codebase: packaged Go relation diagnostics are missing");
       assert.equal(Number(go.relation_candidate_symbol_count) >= 2, true);
       assert.equal(Number(go.relation_query_omitted_count) + Number(go.relation_response_omitted_count)
         + Number(go.relation_collection_omitted_count), go.relation_omitted_count);
     }
-    if (name === "craft-codebase" || name === "craft-context") {
+    if (isCodebase) {
       for (const toolName of ["craft_codebase_symbol_explore", "craft_codebase_symbol_read", "craft_codebase_relations_find", "craft_codebase_impact_query", "craft_codebase_control_flow_query"]) {
         const tool = tools.find((candidate) => candidate.name === toolName);
-        assert(tool, `${name}: missing ${toolName}`);
-        assert.equal(tool.annotations?.readOnlyHint, true, `${name}: ${toolName} must be read-only for Hosts`);
+        assert(tool, `standalone Codebase: missing ${toolName}`);
+        assert.equal(tool.annotations?.readOnlyHint, true, `standalone Codebase: ${toolName} must be read-only for Hosts`);
       }
       const ensured = result.result.structuredContent;
-      const codebase = name === "craft-context" ? ensured.codebase : ensured;
+      const codebase = ensured;
       const identity = { workspace_id: codebase.workspace_id, index_id: codebase.index_id };
-      assert(identity.workspace_id && identity.index_id && codebase.checkpoint_id, `${name}: missing checkpoint-pinned index identity`);
+      assert(identity.workspace_id && identity.index_id && codebase.checkpoint_id, "standalone Codebase: missing checkpoint-pinned index identity");
       const explore = await request("tools/call", { name: "craft_codebase_symbol_explore", arguments: { ...identity, query: "caller", relation_kinds: ["calls"], direction: "both" } }, timeoutMs);
       assert.equal(explore.error, undefined, `${name}: ${JSON.stringify(explore.error)}`);
       const payload = explore.result.structuredContent;
@@ -290,9 +248,9 @@ async function smoke(name: string): Promise<void> {
       assert(graph.nodes.some((node: { name: string }) => node.name === "caller"));
       assert.equal(graph.index.checkpoint_id, codebase.checkpoint_id);
     }
-    if (name === "craft-codebase" || name === "craft-context") {
+    if (isCodebase) {
       const opened = result.result.structuredContent;
-      const codebase = name === "craft-context" ? opened.codebase : opened;
+      const codebase = opened;
       const identity = { workspace_id: codebase.workspace_id, index_id: codebase.index_id };
       for (const [query, expectedPath, expectedName, expectedTarget] of [
         ["typescriptAgentEntry", "src/agent.ts", "typescriptAgentEntry", "typescriptAgentTarget"],
@@ -343,4 +301,4 @@ async function smoke(name: string): Promise<void> {
 }
 
 for (const component of components) await smoke(component);
-process.stdout.write("The complete Context plugin completed initialize/tools-list/tools-call smoke tests for all three cognitive capabilities and Codebase.\n");
+process.stdout.write("Component plugins completed initialize/tools-list/tools-call smoke tests; Context is Codebase-free and standalone Codebase keeps full indexing.\n");
