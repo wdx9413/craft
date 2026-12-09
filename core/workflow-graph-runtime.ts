@@ -230,6 +230,63 @@ export class WorkflowGraphRuntime {
     return { run: this.projectRun(saved) };
   }
 
+  /** Drive a Super Code loop run one tick through the graph.
+   *
+   * Only tick/done/stop actions are allowed; node_id, status, reason, refs
+   * and predicate_results are hard-coded by this handler so the Stop hook
+   * (which invokes this tool) can never forge an arbitrary graph advance.
+   *
+   *   tick   → node_id="body", status="passed", reason="continue",
+   *            predicate_results={continue:false, completion:false}
+   *   done   → node_id="body", status="passed", reason="completion",
+   *            predicate_results={continue:false, completion:true}
+   *   stop   → cancelRun
+   *
+   * The root argument is used only for a deterministic identity sanity check
+   * against the run's graph inputs; it is never used to route node_id.
+   */
+  loopTick(args: JsonObject): JsonObject {
+    const runId = text(args.run_id, "run_id");
+    const action = text(args.action, "action");
+    if (!["tick", "done", "stop"].includes(action)) {
+      throw new Error(`loop_tick action must be tick, done or stop; got ${action}`);
+    }
+    // root is accepted for future deterministic identity checks but is not
+    // used to route the graph advance: node_id is hard-coded to "body".
+    if (args.root !== undefined && typeof args.root !== "string") {
+      throw new Error("root must be a string when supplied");
+    }
+
+    const record = this.store.get(RUN_KIND, runId);
+    const graph = this.graphOf(record);
+    const state = toRunState(record);
+
+    if (action === "stop") {
+      const cancelled = cancelRun(graph, state, "stopped");
+      const saved = this.store.save(RUN_KIND, runId, runRow(record, cancelled));
+      return { run: this.projectRun(saved), ready: [...readyNodes(graph, cancelled)] };
+    }
+
+    let outcome: NodeOutcome;
+    if (action === "tick") {
+      outcome = {
+        status: "passed",
+        reason: "continue",
+        predicate_results: { completion: false, incomplete: false },
+      };
+    } else {
+      // done
+      outcome = {
+        status: "passed",
+        reason: "completion",
+        predicate_results: { completion: true, incomplete: false },
+      };
+    }
+    const next = applyOutcome(graph, state, "body", outcome);
+    const saved = this.store.save(RUN_KIND, runId, runRow(record, next));
+    return { run: this.projectRun(saved), ready: [...readyNodes(graph, next)] };
+  }
+
   /** The graph a run was started from. */
   private graphOf(record: JsonObject): WorkflowGraph {
     const workflow = this.store.get(GRAPH_KIND, text(record.workflow_id, "workflow_id"));

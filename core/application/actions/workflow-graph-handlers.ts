@@ -22,5 +22,6 @@ export function createWorkflowGraphHandlers(service: CraftService): McpHandlerGr
     craft_workflow_graph_approve: (args: JsonObject) => runtime.approve(args),
     craft_workflow_graph_resume: (args: JsonObject) => runtime.resumeRun(args),
     craft_workflow_graph_cancel: (args: JsonObject) => runtime.cancelRun(args),
+    craft_loop_tick: (args: JsonObject) => runtime.loopTick(args),
   };
 }

@@ -39,4 +39,12 @@ export const WORKFLOW_GRAPH_TOOLS: Tool[] = [
   tool("craft_workflow_graph_cancel",
     "Cancel a run. A cancelled run never resumes as running.",
     ["run_id"], false),
+  /** Super Code loop tick: drives a loop run one step through the graph.
+   *  Only tick/done/stop actions are allowed; node_id, status, reason, refs
+   *  and predicate_results are hard-coded by the handler so the Stop hook
+   *  can never forge an arbitrary graph advance.
+   */
+  tool("craft_loop_tick",
+    "Drive a Super Code loop run one tick through the workflow graph. Only tick/done/stop actions are allowed; node_id, status, reason, refs and predicate_results are hard-coded by the handler. A terminal run cannot be advanced.",
+    ["run_id", "action"], false, ["root"]),
 ];
