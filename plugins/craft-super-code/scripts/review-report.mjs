@@ -2,9 +2,11 @@
 /**
  * review-report.mjs — validate, deduplicate and summarize review findings.
  *
- * A review report is evidence only when every finding names a location, a
- * trigger, and an observable consequence. This script enforces that shape and
- * keeps duplicate findings from inflating the count.
+ * A review report is evidence only when every finding names a location,
+ * a trigger, an observable consequence, and a reproducible evidence anchor.
+ * This script enforces that shape, keeps duplicate findings from inflating
+ * the count, and tracks disposition counts / false-positive rate so noisy
+ * reviewers can be downgraded instead of blocking every merge.
  *
  * Usage:
  *   node scripts/review-report.mjs --input FILE [--output FILE]
@@ -13,7 +15,9 @@
  *
  * Input: an array or {"findings": [...]} with:
  *   file (required), line?, axis?, severity (blocker|major|minor),
- *   trigger (required), consequence (required), attribution?,
+ *   trigger (required), consequence (required), evidence (required),
+ *   attribution?, disposition? (fixed|skipped|no_change_needed|false_positive),
+ *   recurrence_guard? (required when disposition=fixed; a check, or "N/A: <reason>"),
  *   owner?, rule?
  *
  * Exit codes: 0 valid, 1 invalid or threshold reached, 2 usage/IO.
@@ -28,6 +32,7 @@ const SEVERITIES = ["blocker", "major", "minor"];
 const SEVERITY_RANK = { blocker: 0, major: 1, minor: 2 };
 const AXES = new Set(["standards", "spec", "security", "model-drift", "health", "risk"]);
 const ATTRIBUTIONS = new Set(["introduced", "triggered", "legacy"]);
+const DISPOSITIONS = new Set(["fixed", "skipped", "no_change_needed", "false_positive"]);
 
 function usage() {
   return `review-report.mjs — validate and summarize review findings
@@ -79,7 +84,36 @@ function validateFinding(finding, index) {
   if (typeof finding.consequence !== "string" || !finding.consequence.trim()) errors.push(`findings[${index}].consequence is required`);
   if (finding.axis !== undefined && !AXES.has(finding.axis)) errors.push(`findings[${index}].axis is unsupported`);
   if (finding.attribution !== undefined && !ATTRIBUTIONS.has(finding.attribution)) errors.push(`findings[${index}].attribution is unsupported`);
+  // Evidence-driven review (对抗只是意见，证据才是结论): a finding without an
+  // observable verification anchor is an opinion, not a reportable finding.
+  if (typeof finding.evidence !== "string" || !finding.evidence.trim()) {
+    errors.push(`findings[${index}].evidence is required (command + observed result, or file digest)`);
+  }
+  if (finding.disposition !== undefined && !DISPOSITIONS.has(finding.disposition)) {
+    errors.push(`findings[${index}].disposition must be fixed|skipped|no_change_needed|false_positive`);
+  }
+  // Every correction should become a check. A "fixed" finding must name the
+  // guard that prevents recurrence, or explain why no mechanical guard exists.
+  if (finding.recurrence_guard !== undefined && (typeof finding.recurrence_guard !== "string" || !finding.recurrence_guard.trim())) {
+    errors.push(`findings[${index}].recurrence_guard must be a non-empty string when present`);
+  }
+  if (finding.disposition === "fixed") {
+    const guard = typeof finding.recurrence_guard === "string" ? finding.recurrence_guard.trim() : "";
+    if (!guard) {
+      errors.push(`findings[${index}].recurrence_guard is required when disposition is fixed (add a check, or "N/A: <reason>")`);
+    } else if (/^n\/a\b/i.test(guard) && !/^n\/a\s*:\s*\S/i.test(guard)) {
+      errors.push(`findings[${index}].recurrence_guard "N/A" requires a reason ("N/A: <reason>")`);
+    }
+  }
   return { errors };
+}
+
+function isMechanicalGuard(guard) {
+  return typeof guard === "string" && guard.trim() && !/^n\/a\b/i.test(guard.trim());
+}
+
+function isExplainedNa(guard) {
+  return typeof guard === "string" && /^n\/a\s*:\s*\S/i.test(guard.trim());
 }
 
 function keyOf(finding) {
@@ -137,8 +171,12 @@ function main() {
   );
 
   const counts = Object.fromEntries(SEVERITIES.map((severity) => [severity, findings.filter((finding) => finding.severity === severity).length]));
+  const dispositions = Object.fromEntries([...DISPOSITIONS].map((d) => [d, findings.filter((finding) => finding.disposition === d).length]));
+  const falsePositiveRate = findings.length
+    ? dispositions.false_positive / findings.length
+    : 0;
   const thresholdHit = options.failOn
-    ? findings.some((finding) => SEVERITY_RANK[finding.severity] <= SEVERITY_RANK[options.failOn])
+    ? findings.some((finding) => SEVERITY_RANK[finding.severity] <= SEVERITY_RANK[options.failOn] && finding.disposition !== "false_positive")
     : false;
   const report = {
     schema: "super-code.review.v1",
@@ -150,6 +188,13 @@ function main() {
       deduped: findings.length,
       dropped_duplicates: valid.length - findings.length,
       counts,
+      dispositions,
+      false_positive_rate: Number(falsePositiveRate.toFixed(3)),
+      recurrence_guards: {
+        present: findings.filter((finding) => isMechanicalGuard(finding.recurrence_guard)).length,
+        explained_na: findings.filter((finding) => isExplainedNa(finding.recurrence_guard)).length,
+        missing: findings.filter((finding) => !isMechanicalGuard(finding.recurrence_guard) && !isExplainedNa(finding.recurrence_guard)).length,
+      },
       errors: errors.length,
       fail_on: options.failOn,
     },

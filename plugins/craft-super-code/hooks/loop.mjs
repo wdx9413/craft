@@ -2,20 +2,17 @@
 /**
  * Super Code loop-stop hook (Stop event).
  *
- * Only acts when .super-code/loop/state.json exists with status "running".
- * A normal session has no state file, so the hook exits immediately — it does
- * not block stopping for anyone who never started a loop.
- *
- * When a loop is active, each Stop increments the iteration and blocks the
- * stop with the same task prompt as the reason. The loop ends when:
- *   - the agent declares completion (`loop.mjs done`), or
- *   - max_iterations is reached (default 10, hard cap 50), or
- *   - the user runs `loop.mjs stop`.
+ * Each Stop advances the loop through scripts/loop.mjs tick(), which drives the
+ * workflow graph via the craft_loop_tick MCP bridge and then updates the local
+ * state.json projection. The graph is the state machine; state.json is a
+ * read-only projection used for the prompt banner and terminal classification.
  *
  * Fails open: any error returns { continue: true }.
  */
 
-import { readState, tick } from '../scripts/loop.mjs';
+import path from "node:path";
+import { readState, tick } from "../scripts/loop.mjs";
+import { closeMcp } from "./loop-tick-bridge.mjs";
 
 function emit(payload) {
   try {
@@ -27,38 +24,56 @@ function emit(payload) {
 
 async function readInput() {
   if (process.stdin.isTTY) return {};
-  let data = '';
+  let data = "";
   for await (const chunk of process.stdin) data += chunk;
   try {
-    return JSON.parse(data.trim() || '{}');
+    return JSON.parse(data.trim() || "{}");
   } catch {
     return {};
   }
 }
 
-const input = await readInput();
-
-if (input.hook_event_name !== 'Stop') {
-  emit({ continue: true });
-} else {
+async function main() {
+  const input = await readInput();
+  if (input.hook_event_name !== "Stop") {
+    emit({ continue: true });
+    return;
+  }
   const root = input.cwd || process.cwd();
   const state = readState(root);
-  if (!state || state.status !== 'running') {
+  if (!state || state.status !== "running") {
     emit({ continue: true });
-  } else {
-    const result = tick(root);
-    if (result.action === 'stop') {
-      emit({ continue: true });
-    } else {
-      const promise = result.state.completionPromise
-        ? `\n完成条件：${result.state.completionPromise}。达成后先运行 node scripts/loop.mjs done --root . 再结束。`
-        : '\n完成条件未声明；达到可观察的完成状态后运行 node scripts/loop.mjs done --root . 再结束。';
-      emit({
-        decision: 'block',
-        reason:
-          `[sc-loop iteration ${result.state.iteration}/${result.state.maxIterations}] ` +
-          `${result.state.prompt}${promise}`,
-      });
-    }
+    return;
   }
+  if (!state.runId) {
+    emit({ continue: true, reason: "loop state has no run id; restart the loop" });
+    return;
+  }
+  let result;
+  try {
+    result = await tick(root);
+  } catch (e) {
+    emit({ continue: true, reason: `loop tick failed: ${e instanceof Error ? e.message : String(e)}` });
+    return;
+  }
+  if (!result || result.action === "stop") {
+    emit({ continue: true });
+    return;
+  }
+  const next = result.state;
+  const promise = next.completionPromise
+    ? `\n完成条件：${next.completionPromise}。达成后先运行 node scripts/loop.mjs done --root . 再结束。`
+    : "\n完成条件未声明；达到可观察的完成状态后运行 node scripts/loop.mjs done --root . 再结束。";
+  emit({
+    decision: "block",
+    reason:
+      `[sc-loop iteration ${next.iteration}/${next.maxIterations}] ` +
+      `${next.prompt}${promise}`,
+  });
+}
+
+try {
+  await main();
+} finally {
+  await closeMcp();
 }
