@@ -114,8 +114,14 @@ for (const component of components) {
   }
   const hostEnv = component === "craft-context" ? { env: { CRAFT_LEARNING_MODEL_HOST: "codex-cli", CRAFT_CONTEXT_MEMBERS: "knowledge,memory,experience,notes,eval,runtime" } } : {};
   const mcpServer = { command: "node", args: ["${PLUGIN_ROOT}/dist/plugin/craft-mcp.cjs", "--product", component.replace("craft-", "")], ...hostEnv };
-  await writeFile(resolve(componentRoot, "mcp.json"), JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json", mcpServers: { [component]: { type: "stdio", ...mcpServer } } }, null, 2) + "\n");
+  // The generic/agent-plugins manifests use the short product key (`context`,
+  // `usage`, `codebase`): Antigravity prefixes MCP tool names with
+  // `mcp_<plugin>_<server>_` and caps them at 64 chars, so the full
+  // `craft-codebase` server name pushed four tools past the limit. The
+  // Codex/Claude manifests below keep the full component name because token
+  // attribution matches on it.
   const selected = component.replace("craft-", "");
+  await writeFile(resolve(componentRoot, "mcp.json"), JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json", mcpServers: { [selected]: { type: "stdio", ...mcpServer } } }, null, 2) + "\n");
   for (const host of ["codex", "claude"]) {
     await mkdir(resolve(componentRoot, `.${host}-plugin`), { recursive: true });
     const claudeEnv = component === "craft-context" ? { env: { CRAFT_LEARNING_MODEL_HOST: "claude-code", CRAFT_CONTEXT_MEMBERS: "knowledge,memory,experience,notes,eval,runtime" } } : {};
@@ -129,6 +135,11 @@ for (const component of components) {
     await writeFile(resolve(componentRoot, `.${host}-plugin`, "plugin.json"), JSON.stringify(manifest, null, 2) + "\n");
   }
   await writeFile(resolve(componentRoot, ".mcp.json"), JSON.stringify({ mcpServers: { [component]: { command: "node", args: ["dist/plugin/craft-mcp.cjs", "--product", selected], cwd: ".", ...hostEnv } } }, null, 2) + "\n");
+  // Antigravity's native plugin loader reads `mcp_config.json` (relative paths,
+  // `cwd: "."`); `mcp.json` only applies behind the Agent Plugins spec flag.
+  // Writing both, with the short server key, keeps the same tools reachable on
+  // all three Hosts without exceeding Antigravity's 64-char tool-name cap.
+  await writeFile(resolve(componentRoot, "mcp_config.json"), JSON.stringify({ mcpServers: { [selected]: { command: "node", args: ["dist/plugin/craft-mcp.cjs", "--product", selected], cwd: ".", ...hostEnv } } }, null, 2) + "\n");
 }
 
 process.stdout.write(`Packed Craft and ${components.length} component plugins.\n`);

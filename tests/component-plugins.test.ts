@@ -420,7 +420,11 @@ test("portable Agent Plugins manifests contain only standard Skill and MCP contr
     assert.deepEqual(Object.keys(manifest).sort(), ["$schema", "description", ...(product.hookMember ? ["extensions"] : []), "license", "name", "version"]);
     const mcp = JSON.parse(await readFile(join(root, "mcp.json"), "utf8"));
     assert.equal(mcp.$schema, "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json");
-    assert.deepEqual(mcp.mcpServers[product.name], { type: "stdio", command: "node", args: ["${PLUGIN_ROOT}/dist/plugin/craft-mcp.cjs", "--product", product.name.replace("craft-", "")] });
+    // Short server key: Antigravity prefixes tool names with the plugin and
+    // server names and caps them at 64 chars, so the full component name
+    // pushed four craft-codebase tools past the limit.
+    const serverKey = product.name.replace("craft-", "");
+    assert.deepEqual(mcp.mcpServers[serverKey], { type: "stdio", command: "node", args: ["${PLUGIN_ROOT}/dist/plugin/craft-mcp.cjs", "--product", serverKey] });
     assert.equal(await readFile(join(root, "skills", product.name, "SKILL.md"), "utf8"), await readFile(join(import.meta.dirname, "..", "skills", product.name, "SKILL.md"), "utf8"));
   }
   assert.equal(existsSync(join(import.meta.dirname, "..", "plugins", "craft-context", "plugin.json")), false,
