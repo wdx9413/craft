@@ -246,8 +246,9 @@ test("Context tool discovery is bounded, explicit, and keeps exact syscall route
     assert.ok(tools.every(tool => (tool.syscall_route as JsonObject).tool === "craft_run"));
     assert.throws(() => service.contextToolsDiscover({ intent: "recall", limit: 6 }), /limit/i);
     const defaulted = discoverContextTools({ intent: "recall" });
-    assert.equal(defaulted.limit, undefined);
-    assert.equal((defaulted.tools as JsonObject[]).length, Number(defaulted.total_candidates));
+    assert.equal(defaulted.limit, 3);
+    assert.equal((defaulted.tools as JsonObject[]).length, 3);
+    assert.ok(Number(defaulted.omitted_count) > 0);
   } finally { await dispose(f); }
 });
 

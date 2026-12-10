@@ -25,7 +25,7 @@ test("the full surface exposes general self-evolution tools", () => {
 });
 
 test("Context discovery exposes project-bound evolution operations with a binding requirement", () => {
-  const { tools } = discoverContextTools({ intent: "evolution" }) as { tools: {
+  const { tools } = discoverContextTools({ intent: "evolution", limit: 5, include_all: true }) as { tools: {
     name: string; inputSchema: { required: string[] }; syscall_route: { tool: string };
   }[] };
   const byName = new Map(tools.map(tool => [tool.name, tool]));
@@ -43,7 +43,7 @@ test("Context keeps low-frequency workflow revision operations discoverable unde
   const exposed = new Set(surfaceToolNames("component-context-owned"));
   assert.equal(exposed.size <= 96, true);
   for (const name of hiddenFromDefaultList) assert.equal(exposed.has(name), false, `${name} should be discoverable on demand`);
-  const { tools } = discoverContextTools({ intent: "evolution" }) as { tools: { name: string; syscall_route: { tool: string } }[] };
+  const { tools } = discoverContextTools({ intent: "evolution", limit: 5, include_all: true }) as { tools: { name: string; syscall_route: { tool: string } }[] };
   for (const name of hiddenFromDefaultList) {
     assert.equal(tools.find(tool => tool.name === name)?.syscall_route.tool, "craft_run", `${name} remains available through discovery`);
   }

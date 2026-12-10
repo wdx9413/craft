@@ -7,8 +7,15 @@ import { parseToolName } from "../tool-plane.ts";
 import { PROJECT_EVOLUTION_TOOLS } from "./evolution-tools.ts";
 
 type ContextToolIntent = typeof CONTEXT_TOOL_INTENTS[number];
-const DISCOVERY_TOOL_NAMES = ["craft_context_open", "craft_context_tools_discover", "craft_info"] as const;
+const DISCOVERY_TOOL_NAMES: Readonly<Record<ContextToolIntent, readonly string[]>> = {
+  recall: ["craft_context_open", "craft_notes_context_resolve", "craft_context_resolution_resolve"],
+  knowledge: ["craft_knowledge_search", "craft_knowledge_claim_get", "craft_context_open"],
+  memory: ["craft_memory_recall", "craft_memory_ledger_get", "craft_context_open"],
+  experience: ["craft_experience_scenario_list", "craft_learning_cycle_finalize", "craft_context_open"],
+  evolution: ["craft_evolution_program_memory_get", "craft_evolution_program_memory_capture", "craft_context_open"],
+};
 const MAX_DISCOVERY_LIMIT = 5;
+export const CONTEXT_DISCOVERY_MAX_LIMIT = MAX_DISCOVERY_LIMIT;
 const TASK_TOOLS: Record<ContextToolIntent, string[]> = {
   evolution: [...PROJECT_EVOLUTION_TOOLS],
   recall: ["craft_notes_context_resolve", "craft_context_open", "craft_context_resolution_resolve", "craft_context_resolution_feedback",
@@ -35,19 +42,34 @@ export function discoverContextTools(args: JsonObject): JsonObject {
     "Unsupported Context tool intent", { field: "intent", allowed: [...CONTEXT_TOOL_INTENTS] });
   const selectedIntent = intent as ContextToolIntent;
   const requestedLimit = args.limit;
-  const bounded = requestedLimit !== undefined;
-  const limit = bounded ? Number(requestedLimit) : Number.POSITIVE_INFINITY;
-  if (bounded && (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_DISCOVERY_LIMIT)) throw new CraftOperationError("INVALID_INPUT", "input_validation",
+  // The catalog says "limit defaults to 3 and is bounded to 5". An unlimited
+  // default returned up to 22k tokens in one discovery and contradicted the
+  // published contract, so default to the documented small subset.
+  // Explicit opt-out for callers that need the full candidate catalog (e.g.
+  // conformance tests); Hosts and agents always get the bounded default.
+  if (args.include_all === true) {
+    const names = new Set([...(TASK_TOOLS.recall!), ...TASK_TOOLS[selectedIntent]!]);
+    const tools = ACTIVE_TOOLS.filter(tool => names.has(tool.name)).map(tool => {
+      const { resource, operation } = parseToolName(tool.name);
+      return { ...tool, syscall_route: { tool: "craft_run", arguments: { resource, operation, args: {} } } };
+    });
+    return { intent, limit: tools.length, total_candidates: tools.length, omitted_count: 0,
+      tools, schema_estimated_tokens: estimateTokens(JSON.stringify(tools)), exact: false,
+      changes_host_registration: false, route_contract: "Call craft_run with the returned resource and operation; put operation arguments under args." };
+  }
+  const limit = requestedLimit === undefined ? 3 : Number(requestedLimit);
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_DISCOVERY_LIMIT) throw new CraftOperationError("INVALID_INPUT", "input_validation",
     "Context tool discovery limit is invalid", { field: "limit", minimum: 1, maximum: MAX_DISCOVERY_LIMIT });
   const names = new Set([...(TASK_TOOLS.recall!), ...TASK_TOOLS[selectedIntent]!]);
   const candidates = ACTIVE_TOOLS.filter(tool => names.has(tool.name));
-  const preferred = candidates.filter(tool => (DISCOVERY_TOOL_NAMES as readonly string[]).includes(tool.name));
-  const ordered = bounded ? [...preferred, ...candidates.filter(tool => !preferred.includes(tool))] : candidates;
+  const preferredNames = DISCOVERY_TOOL_NAMES[selectedIntent];
+  const preferred = candidates.filter(tool => preferredNames.includes(tool.name));
+  const ordered = [...preferred, ...candidates.filter(tool => !preferred.includes(tool))];
   const tools = ordered.slice(0, limit).map(tool => {
     const { resource, operation } = parseToolName(tool.name);
     return { ...tool, syscall_route: { tool: "craft_run", arguments: { resource, operation, args: {} } } };
   });
-  return { intent, ...(bounded ? { limit } : {}), total_candidates: candidates.length, omitted_count: candidates.length - tools.length,
+  return { intent, limit, total_candidates: candidates.length, omitted_count: candidates.length - tools.length,
     tools, schema_estimated_tokens: estimateTokens(JSON.stringify(tools)), exact: false,
     changes_host_registration: false, route_contract: "Call craft_run with the returned resource and operation; put operation arguments under args." };
 }

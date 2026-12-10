@@ -134,7 +134,7 @@ test("Host start cannot promote or bind a candidate; discovery covers promotion,
     const p = f.service.procedureConfigurationSave({ procedure_id: "candidate", scope, title: "Engineering", procedure_kind: "graph", definition: experienceGraphTemplate("internet-product-engineering") }).procedure as JsonObject;
     assert.throws(() => f.service.procedureHostControl({ action: "start", input: { ...f.args(p), entry_id: "bug", exit_id: "diagnosis", subscenario_id: "diagnosis", input_refs: { request: "artifact:request" } } }), /routeable|release|available/i);
     assert.equal(f.store.count("procedure_invocation"), 0);
-    const names = (discoverContextTools({ intent: "experience" }).tools as JsonObject[]).map(tool => tool.name);
+    const names = (discoverContextTools({ intent: "experience", limit: 5, include_all: true }).tools as JsonObject[]).map(tool => tool.name);
     for (const tool of ["craft_procedure_gate", "craft_procedure_invocation_get", "craft_procedure_invocation_transition", "craft_procedure_invocation_resume"]) assert.ok(names.includes(tool));
   } finally { await f.close(); }
 });

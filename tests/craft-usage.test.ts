@@ -6,8 +6,9 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { createUsageServer, bootstrap, runIfInvokedAsync, serveUsageStdio, validateArgs } from "../bin/craft-usage-mcp.ts";
+import { createUsageServer, bootstrap, projectReport, runIfInvokedAsync, serveUsageStdio, validateArgs } from "../bin/craft-usage-mcp.ts";
 import { allReleaseProducts, externalMarketplaceProducts, releaseProduct, releaseProductNames } from "../core/release-catalog.ts";
+import { buildUsageReport } from "@craft/capability-usage";
 
 const root = resolve(import.meta.dirname, "..");
 
@@ -259,4 +260,17 @@ test("the built bundle serves all three tools and writes no store", async () => 
   } finally {
     fixtures.cleanup();
   }
+});
+
+
+test("craft_usage_host_plugin keeps the plugin projections compact", () => {
+  const commonKeys = ["schema", "tz_offset_minutes", "chars_per_token", "coverage", "unavailable_metrics", "unavailable_sources"];
+  const full = buildUsageReport({
+    logs: { claude: { usage: [], contextCosts: [], toolResults: [], instructions: [] }, codex: { usage: [], instructions: [] }, unavailable: [] },
+    tzOffsetMinutes: 0,
+  });
+  assert.ok("craft_context" in full);
+  assert.ok("craft_codebase" in full);
+  assert.ok("craft_super_code" in full);
+  assert.deepEqual(Object.keys(projectReport("craft_usage_host_plugin", full as unknown as Record<string, unknown>)).sort(), [...commonKeys, "craft_context"].sort());
 });

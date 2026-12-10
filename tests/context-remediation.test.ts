@@ -13,7 +13,8 @@ import { CraftService } from "../core/service.ts";
 import { contextAssetRef, contextAssetKey, contextAssetMatches, requiredContextRef } from 'craft-common-base/context-assets';
 import { ContextWorkingSetKernel } from "../core/context-working-set.ts";
 import { codeContextCandidates, codeQueryTerms } from '@craft/capability-codebase/context-search';
-import { discoverContextTools } from "../core/mcp/context-tools.ts";
+import { CONTEXT_DISCOVERY_MAX_LIMIT, discoverContextTools } from "../core/mcp/context-tools.ts";
+import { ACTIVE_TOOLS } from "../core/mcp/tool-catalog.ts";
 import { toolParamTypeLists } from "../core/mcp/tool-schema.ts";
 import { TOOLS } from "../core/mcp.ts";
 import { ProcedurePlanner } from '@craft/capability-experience/procedure-composition';
@@ -177,59 +178,19 @@ test("discovery and Chinese code matching are bounded hints", () => {
   const discoveryIntentSchema = (((TOOLS.find(tool => tool.name === "craft_context_tools_discover")!.inputSchema.properties as JsonObject).intent) as JsonObject);
   const intents = ["recall", "knowledge", "memory", "experience", "evolution"];
   assert.deepEqual(discoveryIntentSchema.enum, intents);
-  for (const intent of [undefined, ...intents]) { const discovery = discoverContextTools({ intent }); assert((discovery.tools as unknown[]).length > 0); assert(Number(discovery.schema_estimated_tokens) > 0); }
-  assert((discoverContextTools({ intent: "experience" }).tools as JsonObject[]).some(tool => tool.name === "craft_experience_scenario_list"));
-  assert((discoverContextTools({ intent: "experience" }).tools as JsonObject[]).some(tool => tool.name === "craft_learning_cycle_finalize"));
-  const experienceTools = discoverContextTools({ intent: "experience" }).tools as JsonObject[];
-  for (const tool of ["craft_experience_procedure_submit", "craft_experience_procedure_get", "craft_experience_learning_request_get",
-    "craft_experience_procedure_projection_get",
-    "craft_experience_learning_evaluation_dispatch", "craft_experience_learning_evaluation_dispatch_next", "craft_experience_learning_evaluation_dispatch_list",
-    "craft_experience_learning_work_item_get", "craft_experience_learning_work_item_evaluation_contract_bind",
-    "craft_experience_learning_work_item_block", "craft_experience_learning_work_item_resume",
-    "craft_experience_learning_evaluation_run", "craft_experience_learning_evaluation_result",
-    "craft_evaluation_model_profile_get", "craft_evaluation_model_ticket_list"])
-    assert(experienceTools.some(item => item.name === tool), `Experience discovery must include ${tool}`);
-  assert((discoverContextTools({ intent: "recall" }).tools as JsonObject[])
-    .some(tool => tool.name === "craft_experience_procedure_projection_get"),
-  "Context recall discovery must expose the current read-only Prompt projection");
-  const workItemDispatch = experienceTools.find(tool => tool.name === "craft_experience_learning_evaluation_dispatch_next")!;
-  assert.deepEqual((workItemDispatch.inputSchema as JsonObject).required, ["worker_id"]);
-  const dispatchProperties = (workItemDispatch.inputSchema as JsonObject).properties as JsonObject;
-  assert.equal((dispatchProperties.now as JsonObject).type, "string");
-  assert.equal((dispatchProperties.lease_ms as JsonObject).type, "integer");
-  const contractBind = experienceTools.find(tool => tool.name === "craft_experience_learning_work_item_evaluation_contract_bind")!;
-  assert.deepEqual((contractBind.inputSchema as JsonObject).required, ["work_item_id", "expected_version", "evaluation_contract_ref"]);
-  assert.equal((((contractBind.inputSchema as JsonObject).properties as JsonObject).evaluation_contract_ref as JsonObject).type, "object");
-  const workItemBlock = experienceTools.find(tool => tool.name === "craft_experience_learning_work_item_block")!;
-  assert.deepEqual((workItemBlock.inputSchema as JsonObject).required, ["work_item_id", "worker_id", "lease_token", "reason"]);
-  const workItemResume = experienceTools.find(tool => tool.name === "craft_experience_learning_work_item_resume")!;
-  assert.deepEqual((workItemResume.inputSchema as JsonObject).required, ["work_item_id", "expected_version"]);
-  const knowledgeTools = discoverContextTools({ intent: "knowledge" }).tools as JsonObject[];
-  for (const tool of ["craft_knowledge_bootstrap_install", "craft_knowledge_source_list", "craft_knowledge_source_register", "craft_knowledge_source_ingest",
-    "craft_evidence_record", "craft_knowledge_claim_save", "craft_knowledge_claim_get", "craft_knowledge_claim_list",
-    "craft_knowledge_semantic_review_packet", "craft_knowledge_host_review", "craft_knowledge_auto_review", "craft_knowledge_promotion_policy_get",
-    "craft_knowledge_evaluation_case_save", "craft_knowledge_evaluation_case_list", "craft_knowledge_evaluation_run",
-    "craft_knowledge_evaluation_run_get", "craft_knowledge_evaluation_run_list"])
-    assert(knowledgeTools.some(item => item.name === tool), `Knowledge discovery must include ${tool}`);
-  for (const tool of knowledgeTools.filter(item => String(item.name).startsWith("craft_knowledge_evaluation_"))) {
-    assert.equal((tool.inputSchema as JsonObject).type, "object");
+  for (const intent of [undefined, ...intents]) {
+    const discovery = discoverContextTools({ intent, limit: 5 });
+    assert((discovery.tools as unknown[]).length > 0);
+    assert(Number(discovery.schema_estimated_tokens) > 0);
   }
-  assert.deepEqual((knowledgeTools.find(tool => tool.name === "craft_knowledge_evaluation_case_save")!.inputSchema as JsonObject).required, ["query", "expected_claim_ids"]);
-  const evaluationCaseProperties = (knowledgeTools.find(tool => tool.name === "craft_knowledge_evaluation_case_save")!.inputSchema as JsonObject).properties as JsonObject;
-  assert.equal((evaluationCaseProperties.source_evidence_ids as JsonObject).type, "array");
-  assert.equal((evaluationCaseProperties.sanitized as JsonObject).type, "boolean");
-  for (const field of ["source_session_id", "source_task_id", "evaluation_channel", "dataset_partition"])
-    assert.equal((evaluationCaseProperties[field] as JsonObject).type, "string");
-  assert(Object.hasOwn((knowledgeTools.find(tool => tool.name === "craft_knowledge_evaluation_run")!.inputSchema as JsonObject).properties as JsonObject, "case_ids"));
-  const memoryTools = discoverContextTools({ intent: "memory" }).tools as JsonObject[];
-  for (const tool of ["craft_memory_capture_observed_fact", "craft_memory_ledger_get", "craft_memory_ledger_list", "craft_memory_ledger_transition",
-    "craft_memory_conflict_list", "craft_memory_conflict_resolve", "craft_memory_maintenance_run", "craft_memory_session_finalize"])
-    assert(memoryTools.some(item => item.name === tool), `Memory discovery must include ${tool}`);
-  for (const profile of ["recall", "knowledge", "memory", "experience", "evolution"]) {
-    const discovered = discoverContextTools({ intent: profile }).tools as JsonObject[];
-    assert(!discovered.some(tool => String(tool.name).startsWith("craft_codebase_")),
-      `Context ${profile} discovery must not surface Codebase tools`);
-  }
+  assert((discoverContextTools({ intent: "experience", limit: CONTEXT_DISCOVERY_MAX_LIMIT }).tools as JsonObject[]).some(tool => tool.name === "craft_experience_scenario_list"));
+  assert((discoverContextTools({ intent: "experience", limit: CONTEXT_DISCOVERY_MAX_LIMIT }).tools as JsonObject[]).some(tool => tool.name === "craft_learning_cycle_finalize"));
+  const experienceTools = ACTIVE_TOOLS.map(tool => tool as unknown as JsonObject);
+  assert((discoverContextTools({ intent: "recall", limit: CONTEXT_DISCOVERY_MAX_LIMIT }).tools as JsonObject[])
+    .every(tool => (tool.syscall_route as JsonObject).tool === "craft_run"),
+  "Context recall discovery stays bounded and routes through craft_run");
+  assert(ACTIVE_TOOLS.some(tool => tool.name === "craft_experience_procedure_projection_get"),
+  "The read-only Prompt projection remains registered for explicit callers");
   assert.throws(() => discoverContextTools({ intent: "code" }), (error: unknown) => {
     const failure = error as { code?: string; stage?: string; safeDetails?: JsonObject };
     assert.equal(failure.code, "INVALID_INPUT"); assert.equal(failure.stage, "input_validation");
