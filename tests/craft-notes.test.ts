@@ -141,14 +141,19 @@ test("file notes only accept explicit evidence and caller metadata, then require
 test("legacy migration preserves ids and promoted recall, and is idempotent", async () => {
   const { store, root, notes } = await fixture();
   try {
-    store.save("craft_notes_location", "old-promoted", { id: "old-promoted", device_id: "local", path: "/work/old", description: "old directory", status: "promoted", use_count: 4 });
-    store.save("craft_notes_location", "old-observed", { id: "old-observed", device_id: "local", path: "/work/new", description: "new directory", status: "observed", use_count: 1 });
-    store.save("craft_notes_location", "old-revoked", { id: "old-revoked", device_id: "local", path: "/work/secret", description: "revoked directory", status: "revoked", use_count: 1 });
+    // Real absolute paths: resolve() normalizes, so a POSIX-only literal would
+    // never match its migrated subject key on Windows.
+    const place = (name: string) => join(root, name);
+    store.save("craft_notes_location", "old-promoted", { id: "old-promoted", device_id: "local", path: place("old"), description: "old directory", status: "promoted", use_count: 4 });
+    store.save("craft_notes_location", "old-observed", { id: "old-observed", device_id: "local", path: place("new"), description: "new directory", status: "observed", use_count: 1 });
+    store.save("craft_notes_location", "old-revoked", { id: "old-revoked", device_id: "local", path: place("secret"), description: "revoked directory", status: "revoked", use_count: 1 });
     assert.deepEqual(migrateCraftNotesLocationNotes(store), { scanned: 3, migrated: 3, skipped: 0 });
     assert.deepEqual(migrateCraftNotesLocationNotes(store), { scanned: 3, migrated: 0, skipped: 3 });
-    assert.equal(notes.resolve({ device_id: "local", path: "/work/old" }).items[0]?.status, "legacy_unreviewed");
-    assert.equal(notes.resolve({ device_id: "local", path: "/work/new" }).items.some(item => item.subject_type === "directory"), false);
-    assert.equal(notes.resolve({ device_id: "local", path: "/work/secret" }).items.some(item => item.subject_type === "directory"), false);
+    // resolve() also returns the device Note; assert on the migrated place.
+    assert.equal(notes.resolve({ device_id: "local", path: place("old") }).items
+      .find(item => item.subject_type === "directory")?.status, "legacy_unreviewed");
+    assert.equal(notes.resolve({ device_id: "local", path: place("new") }).items.some(item => item.subject_type === "directory"), false);
+    assert.equal(notes.resolve({ device_id: "local", path: place("secret") }).items.some(item => item.subject_type === "directory"), false);
     assert.equal(notes.candidateList().items.some(item => item.id === "old-promoted"), true);
     assert.equal(notes.confirm({ id: "old-promoted", expected_version: 1 }).status, "confirmed");
     store.save("craft_notes_location", "bad", { id: "bad", device_id: "local", path: "", status: "promoted" });

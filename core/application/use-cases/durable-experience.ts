@@ -1,6 +1,7 @@
 import type { CraftService } from "../craft-service.ts";
 import type { JsonObject } from "../../infrastructure/store.ts";
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { ExperienceLearningEvaluation } from '@craft/capability-experience/learning-evaluation';
 import { ExperienceDeduplicationKernel } from "../../../core/experience-deduplication.ts";
@@ -23,6 +24,32 @@ declare module "../craft-service.ts" {
     experienceRunbookRevoke(args: JsonObject): JsonObject;
     experienceInsightCorrect(args: JsonObject): JsonObject;
   }
+}
+
+/** Local weak trust: run the project's own test command, bounded and content-free. */
+function runLocalSelfAttestedEvaluation(projectRoot: string, input: JsonObject): JsonObject {
+  const raw = process.env.CRAFT_LOCAL_EVALUATION_COMMAND;
+  let command: string[];
+  try {
+    const parsed: unknown = raw ? JSON.parse(raw) : ["npm", "test"];
+    if (!Array.isArray(parsed) || parsed.length === 0 || parsed.length > 16 || parsed.some(value => typeof value !== "string" || !value)) {
+      throw new Error();
+    }
+    command = parsed as string[];
+  } catch {
+    throw new Error("CRAFT_LOCAL_EVALUATION_COMMAND must be a JSON argv array");
+  }
+  const startedAt = Date.now();
+  const result = spawnSync(command[0]!, command.slice(1), { cwd: projectRoot,
+    timeout: 120_000, maxBuffer: 1_048_576, shell: process.platform === "win32", encoding: "buffer" });
+  const exitCode = result.status;
+  const passed = !result.error && exitCode === 0;
+  const commandDigest = stableDigest({ command });
+  return { passed,
+    inputs_digest: stableDigest(input.inputs ?? {}),
+    environment_digest: stableDigest({ command: commandDigest, exit_code: exitCode, signal: result.signal ?? null,
+      stdout_digest: createHash("sha256").update(result.stdout ?? Buffer.alloc(0)).digest("hex"), elapsed_ms_bucket: Math.min(120_000, Math.round((Date.now() - startedAt) / 1000) * 1000) }),
+    ...(passed ? {} : { failure_kind: result.error ? "LocalEvaluationUnavailable" : "LocalEvaluationFailed" }) };
 }
 
 /** Narrow public delegates for durable long-task progress and diagnostic learning. */
@@ -155,6 +182,20 @@ export function installDurableExperienceMethods(serviceClass: typeof CraftServic
       const projectRoot = realpathSync(String(input.project_root));
       const identity = projectIdentityFromRoot(projectRoot).canonical_scope as JsonObject;
       if (identity.id !== `project:${String(input.project_id)}`) throw new Error("Evaluation case root does not match the Procedure project");
+      if (input.local_self_attested === true) {
+        const local = runLocalSelfAttestedEvaluation(projectRoot, input);
+        // Record the bounded local run so the gate can prove the attestation
+        // came from this procedure's evaluator, not from a caller-authored label.
+        const run = this.store.save("workflow_run", `experience_eval_run_${stableDigest({ dispatch_id: args.dispatch_id, case_id: input.case_id }).slice(-20)}`, {
+          workflow_id: procedure.id, workflow_version: procedure.version, procedure_id: procedure.id, procedure_version: procedure.version,
+          definition_digest: procedure.definition_digest, project_id: input.project_id,
+          inputs_digest: local.inputs_digest, environment_digest: local.environment_digest,
+          environment_stable: true, results: [{ id: "local-command", type: "command", passed: local.passed === true }],
+          status: local.passed === true ? "passed" : "failed", evaluator_dispatch_id: args.dispatch_id, case_id: input.case_id,
+          attestation_mode: "local_self_attested", independent: false,
+        });
+        return { ...local, workflow_run_id: run.id };
+      }
       const inputValues = { ...(input.inputs as JsonObject) };
       const inputDefinitions = definition.definition.inputs as JsonObject[];
       if (inputDefinitions.some(item => item.name === "project_root") && inputValues.project_root === undefined) inputValues.project_root = projectRoot;

@@ -7,6 +7,7 @@ import { projectExperienceDirectory, projectPathAliasDigest } from "../../projec
 import { assertContextReadCurrent } from "../../context-access-guard.ts";
 import { codexTaskGoalDigest } from "../../codex-task-prose.ts";
 import { isCompletePassingControlledReport, normalizeLearningEvaluationBinding } from "../../learning-cycle-evaluation-binding.ts";
+import { contextVerifiedEvidenceId } from 'craft-common-base/context-feedback';
 
 declare module "../craft-service.ts" {
   interface CraftService { learningCycleFinalize(args: JsonObject): JsonObject; learningCycleFinalizeEvaluation(args: JsonObject): Promise<JsonObject>; learningCycleRequestGet(args: JsonObject): JsonObject; learningCycleTaskEvidenceList(args: JsonObject): JsonObject; experienceScenarioList(args: JsonObject): JsonObject; experienceScenarioRetire(args: JsonObject): JsonObject; experienceScenarioMigrationPropose(args: JsonObject): JsonObject; experienceScenarioClassificationRequestGet(args: JsonObject): JsonObject; experienceScenarioClassificationRequestComplete(args: JsonObject): JsonObject; craftNotesObserveDirectory(args: JsonObject): JsonObject; }
@@ -314,6 +315,15 @@ export function installLearningCycleMethods(serviceClass: typeof CraftService): 
     const evidenceId = `evidence_learning_cycle_${sourceDigest.slice(-20)}`;
     const taskGoalDigest = scenarioContext ? codexTaskGoalDigest(scenarioContext.task_goal) : null;
     const evidence = this.store.find("evidence", evidenceId) ?? this.evidenceRecord({ evidence_id: evidenceId, source_type: "host_completion_signal", confidence: "bounded", claim: `Host reported terminal verification ${outcome}.`, locator: `context-receipt:${receipt.id}`, metadata: { provenance: "host_completion_signal", terminal_identity_digest: terminalDigest, host, ...(sessionId ? { source_session_id: sessionId } : {}), ...(projectScope ? { project_scope_id: projectScope } : {}), ...(taskGoalDigest ? { task_goal_digest: taskGoalDigest } : {}), task_id: effectiveTaskId, turn_id: turnId, verification_outcome: outcome, verification_ref_digest: stableDigest(verificationRef), context_receipt_id: receipt.id, content_stored: false } });
+    // Deterministic receipt-bound verdict used by Context feedback ranking.
+    // It states one fact only: the Host's terminal verification for this exact
+    // receipt passed or failed. It does not claim the Context helped.
+    const contextVerifiedId = contextVerifiedEvidenceId(String(receipt.id));
+    const contextVerified = this.store.find("evidence", contextVerifiedId) ?? this.evidenceRecord({ evidence_id: contextVerifiedId,
+      source_type: "host_completion_signal", confidence: "bounded",
+      claim: `Host terminal verification ${outcome} for this Context receipt.`, locator: `context-receipt:${receipt.id}`,
+      metadata: { provenance: "host_completion_signal", context_receipt_id: receipt.id, verdict: outcome === "passed" ? "passed" : "failed",
+        verification_outcome: outcome, host, ...(sessionId ? { source_session_id: sessionId } : {}), task_id: effectiveTaskId, turn_id: turnId, content_stored: false } });
     const liveSourceLineage = sessionId && projectScope ? [{ origin: "live_hook", session_id: sessionId,
       turn_id: turnId, task_id: effectiveTaskId, project_scope_id: projectScope,
       source_ref: { kind: "host_terminal_task", id: effectiveTaskId, digest: stableDigest(identity) },
@@ -333,7 +343,10 @@ export function installLearningCycleMethods(serviceClass: typeof CraftService): 
         directories.add(dirname(absoluteFile));
       }
       for (const path of [...directories].slice(0, 16)) {
-        try { this.craftNotesObserveDirectory({ path, device_id: args.device_id ?? "local", project_id: projectScope.slice("project:".length),
+        // Pass the canonical scope key: the Notes registry only records
+        // `notes_project_scope` when it can verify a `project:<hash>` identity,
+        // and scoped recall excludes Notes without it.
+        try { this.craftNotesObserveDirectory({ path, device_id: args.device_id ?? "local", project_id: projectScope,
           task_id: effectiveTaskId, session_id: sessionId, outcome: "completed", evidence_ref: { kind: "evidence", id: evidence.id, version: evidence.version }, source_lineage: liveSourceLineage }); }
         catch { /* Notes capture is an optional learning side effect; task verification remains authoritative. */ }
       }

@@ -93,7 +93,7 @@ import { ContextUsageWorkbench } from "./coordinators/context-usage.ts";
 import { WorkflowDesignWorkbench } from "./coordinators/workflow-design.ts";
 import { CognitiveWorkbenchCoordinator } from "./coordinators/cognitive-workbench.ts";
 import { CraftNotesLocationRegistry } from "@craft/craft-notes/craft-notes-location";
-import { CraftNotesRegistry } from "@craft/craft-notes";
+import { CraftNotesRegistry, notesLocalSelfAttestedEnabled } from "@craft/craft-notes";
 import { migrateCraftNotesLocationNotes } from "../craft-notes-migration.ts";
 import { resolveContextNotes } from "../context-notes.ts";
 import { ModRegistry, type ModScopeKind } from "../mod-registry.ts";
@@ -840,13 +840,22 @@ export class CraftService extends ServiceFoundation {
   craftNotesQualificationRun(args: JsonObject = {}): JsonObject {
     const owner = this.notesOwner();
     if (owner) return owner.craftNotesQualificationRun(args);
-    return this.craftNotes.qualifyCandidates(args) as unknown as JsonObject;
+    const qualification = this.craftNotes.qualifyCandidates(args) as unknown as JsonObject;
+    // Local weak trust completes the loop in the same pass: qualification only
+    // marks a place as observed, so a qualified candidate still needs the local
+    // automated confirmation before Notes can be recalled.
+    const confirmation = notesLocalSelfAttestedEnabled()
+      ? this.craftNotes.confirmQualified({ limit: args.limit }) as unknown as JsonObject : null;
+    return confirmation ? { ...qualification, local_confirmation: confirmation } : qualification;
   }
   craftNotesScopedQualificationRun(args: JsonObject): JsonObject {
     const owner = this.notesOwner();
     if (owner) return owner.craftNotesScopedQualificationRun(args);
     const scopedNotes = this.craftNotes as unknown as { qualifyCandidatesScoped(input: JsonObject): JsonObject };
-    return scopedNotes.qualifyCandidatesScoped(args);
+    const qualification = scopedNotes.qualifyCandidatesScoped(args);
+    const confirmation = notesLocalSelfAttestedEnabled()
+      ? this.craftNotes.confirmQualified({ limit: args.limit }) as unknown as JsonObject : null;
+    return confirmation ? { ...qualification, local_confirmation: confirmation } : qualification;
   }
   craftNotesConfirm(args: JsonObject): JsonObject {
     const owner = this.notesOwner();
@@ -5693,7 +5702,10 @@ export class CraftService extends ServiceFoundation {
         if (!source || source.status !== "active" || source.trust === "untrusted") { excluded.push({ claim_id: claim.id, reason: "source_unavailable" }); return []; }
       }
       if (claim.valid_until && Date.parse(String(claim.valid_until)) < now) { excluded.push({ claim_id: claim.id, reason: "expired" }); return []; }
-      if (claim.scope !== "global" && claim.scope !== scope) { excluded.push({ claim_id: claim.id, reason: "out_of_scope" }); return []; }
+      // Stored scopes are serialized keys (`project:<hash>`); a caller may pass
+      // that key, the bare id, or an older doubled prefix.
+      const bareScope = (value: unknown) => String(value).replace(/^(?:project:)+/u, "");
+      if (claim.scope !== "global" && bareScope(claim.scope) !== bareScope(scope)) { excluded.push({ claim_id: claim.id, reason: "out_of_scope" }); return []; }
       const claimContent = claim.content_ref ? this.store.contentStore.readCompatSync(claim.content_ref as never, typeof claim.scope === "string" ? claim.scope : undefined).body : String(claim.content ?? "");
       const tags = Array.isArray(claim.tags) ? claim.tags.map(String) : [];
       const haystack = `${claimContent} ${tags.join(" ")}`;

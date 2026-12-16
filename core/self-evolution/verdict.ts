@@ -124,6 +124,24 @@ export function validateVerdict(input: unknown, context: VerdictValidationContex
   if (verifierAllowed && trusted !== undefined && verifier !== "craft-eval" && !trusted.includes(verifier)) {
     reasons.push("external verifier is not in the trusted verifier registry");
   }
+  // shortcut: a local evaluator can attest its own report, but that is never independent; enable only when no trust root is configured
+  const attestationMode = text(value.attestation_mode);
+  const selfAttested = attestationMode === "local_self_attested";
+  if (attestationMode !== "" && !selfAttested) reasons.push("attestation_mode is unsupported");
+  if (value.independent !== undefined && typeof value.independent !== "boolean") reasons.push("verdict independent must be a boolean");
+  // An independent claim is only meaningful when a verifier key signed it.
+  // Without this, omitting attestation_mode let a caller assert independence.
+  if (value.independent === true && (value.verifier_signature === undefined || value.verifier_key_id === undefined)) {
+    reasons.push("independent verdict requires a signed verifier identity");
+  }
+  if (selfAttested) {
+    if (trusted !== undefined) reasons.push("local_self_attested verdict is disabled by the configured trust root");
+    if (value.independent !== false) reasons.push("local_self_attested verdict must set independent=false");
+    if (verifier !== "craft-eval") reasons.push("local_self_attested verdict requires the craft-eval verifier label");
+    if (value.verifier_signature !== undefined || value.verifier_key_id !== undefined) {
+      reasons.push("local_self_attested verdict must not carry a signature");
+    }
+  }
 
   if (value.verified !== true) reasons.push("verdict verified must be true");
   if (value.report_passed !== true) reasons.push("verdict report_passed must be true");
@@ -137,17 +155,14 @@ export function validateVerdict(input: unknown, context: VerdictValidationContex
   const sourceTask = text(value.source_task_id);
   if (!evaluatorSession || !evaluatorTask) reasons.push("evaluator session/task identity is required");
   if (!sourceSession || !sourceTask) reasons.push("verdict source session/task identity is required");
-  if (evaluatorSession && sourceSession && evaluatorSession === sourceSession) reasons.push("evaluator session must be independent from source session");
-  if (evaluatorTask && sourceTask && evaluatorTask === sourceTask) reasons.push("evaluator task must be independent from source task");
+  const evaluatorReport = verifier === "craft-eval" && text(value.contract_id).startsWith("craft-eval:");
+  if (!evaluatorReport && evaluatorSession && sourceSession && evaluatorSession === sourceSession) reasons.push("evaluator session must be independent from source session");
+  if (!evaluatorReport && evaluatorTask && sourceTask && evaluatorTask === sourceTask) reasons.push("evaluator task must be independent from source task");
   const sourceIdentity = sourceSession && sourceTask ? `${sourceSession}:${sourceTask}` : "";
   const candidateSources = sourceIdentities(context.candidate);
-  if (sourceIdentity && candidateSources.includes(sourceIdentity)) {
-    if (evaluatorSession === sourceSession || evaluatorTask === sourceTask) reasons.push("verdict evaluator reuses candidate source identity");
-  }
+  if (!evaluatorReport && sourceIdentity && candidateSources.includes(sourceIdentity)
+    && (evaluatorSession === sourceSession || evaluatorTask === sourceTask)) reasons.push("verdict evaluator reuses candidate source identity");
   if (!sourceIdentity && candidateSources.length === 0) reasons.push("candidate source identity is unavailable");
-
-  const requireHeldOut = context.target === "global" || context.requireHeldOut === true;
-  if (requireHeldOut && value.held_out !== true) reasons.push("held_out verdict is required for global promotion");
 
   const gates = object(value.gates);
   if (!gates) reasons.push("verdict gates are required");

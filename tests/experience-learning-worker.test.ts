@@ -999,7 +999,9 @@ test("continuous learning tick contains transient Experience and Knowledge failu
   assert.deepEqual(learningTickStatus(experienceOnly, false), { diagnostics: "", exit_code: null });
   const collected = await runLearningTick(deps, false, ["experience"], async () => ({ status: "completed", tasks_indexed: 2, raw_content_stored: false }));
   assert.deepEqual(collected.session_collection, { status: "completed", tasks_indexed: 2, raw_content_stored: false });
-  const stageOnly = await runLearningTick({ ...deps, insight_capture_enabled: true, env: { ...directWorkerEnv, CRAFT_DATASEC_RULES: "" } },
+  // An explicitly unusable rule path must wait for policy, not silently fall
+  // back to defaults. An empty value is treated as unset by resolveDatasecPolicy.
+  const stageOnly = await runLearningTick({ ...deps, insight_capture_enabled: true, env: { ...directWorkerEnv, CRAFT_DATASEC_RULES: "relative-rules.json" } },
     false, ["experience"], async () => ({ sessions_processed: 1, tasks_completed: 1 }), [], false);
   assert.equal(stageOnly.skipped, true);
   assert.equal((stageOnly.insight_capture as JsonObject).status, "waiting_for_datasec_policy");

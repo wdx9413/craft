@@ -1,5 +1,5 @@
 {
-  "version": "0.27.0",
+  "version": "0.28.0",
   "products": [
     {
       "name": "craft-context",
@@ -25,12 +25,6 @@
       "hook_member": null,
       "category": "Developer Tools",
       "source_only": true
-    },
-    {
-      "name": "craft-codebase",
-      "surface": "component-codebase",
-      "hook_member": null,
-      "category": "Developer Tools"
     }
   ]
 }

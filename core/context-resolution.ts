@@ -39,6 +39,7 @@ import { ScopeIdentityKernel } from "./scope-identity.ts";
 import { KeywordRetrievalPort, OpenAiCompatibleEmbeddingRetrievalPort } from "./retrieval-port.ts";
 import { scopeAccess, sourceAllows } from "./scope-policy.ts";
 import { contextAssetMatches, contextAssetRef, requiredContextRef } from 'craft-common-base/context-assets';
+import { contextUsageEvidenceVerified, contextVerifiedEvidenceId } from 'craft-common-base/context-feedback';
 
 const STRATEGIES = new Set(["keyword", "vector", "hybrid"]);
 const SECRET_KEY = /(?:api[_-]?key|authorization|cookie|password|secret|token)/iu;
@@ -429,10 +430,18 @@ export class ContextResolutionKernel {
     if (!["helpful", "irrelevant", "incorrect", "stale", "unrated"].includes(outcome)) throw new Error("Unsupported Context feedback outcome");
     const members = this.members(args.members);
     if (members && (!Array.isArray(receipt.members) || (receipt.members as string[]).some(member => !members.has(member as "knowledge" | "memory" | "experience")))) throw new Error("Feedback receipt belongs to another component");
-    const evidenceIds = sortedUniqueList(args.evidence_ids, "evidence_ids"); evidenceIds.forEach(id => this.store.get("evidence", id));
+    const evidenceIds = sortedUniqueList(args.evidence_ids, "evidence_ids");
+    // A helpful verdict may omit the Evidence id: the verified Host turn for
+    // this exact receipt is recorded under a deterministic id, so it can be
+    // found from the receipt alone. Nothing is inferred when it is absent.
+    if (outcome === "helpful" && evidenceIds.length === 0) {
+      const derived = contextVerifiedEvidenceId(String(receipt.id));
+      if (this.store.find("evidence", derived)) evidenceIds.push(derived);
+    }
+    evidenceIds.forEach(id => this.store.get("evidence", id));
     const verifiedEvidenceRefs = evidenceIds.flatMap(id => {
-      const evidence = this.store.get("evidence", id), meta = evidence.metadata as JsonObject | undefined;
-      return evidence.record_origin !== "caller_asserted" && evidence.source_type === "program" && evidence.confidence === "confirmed" && meta?.context_receipt_id === receipt.id && meta?.verdict === "passed" ? [{ id: evidence.id, version: evidence.version }] : [];
+      const evidence = this.store.get("evidence", id);
+      return contextUsageEvidenceVerified(this.store, String(receipt.id), evidence) ? [{ id: evidence.id, version: evidence.version }] : [];
     });
     const evidenceVerified = verifiedEvidenceRefs.length > 0;
     const availableRefs: JsonObject[] = Array.isArray(receipt.asset_refs) ? receipt.asset_refs as JsonObject[] : [

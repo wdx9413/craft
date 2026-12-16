@@ -10,7 +10,8 @@
       "cwd": ".",
       "env": {
         "CRAFT_LEARNING_MODEL_HOST": "codex-cli",
-        "CRAFT_CONTEXT_MEMBERS": "knowledge,memory,experience,notes,eval,runtime"
+        "CRAFT_CONTEXT_MEMBERS": "knowledge,memory,experience,notes,eval,runtime",
+        "CRAFT_LOCAL_SELF_ATTESTED": "1"
       }
     }
   }

@@ -998,7 +998,10 @@
       ],
       "tests": [
         "tests/codex-hook-bridge.test.ts",
-        "tests/component-hookless.test.ts"
+        "tests/component-hookless.test.ts",
+        "tests/context-local-loops.test.ts",
+        "tests/self-evolution-local-attestation.test.ts",
+        "tests/self-evolution-loop-e2e.test.ts"
       ],
       "branches": true
     },
@@ -2105,7 +2108,8 @@
         "core/self-evolution/tools.ts",
         "core/self-evolution/use-ledger.ts",
         "core/self-evolution/verdict.ts",
-        "core/self-evolution/world-model.ts"
+        "core/self-evolution/world-model.ts",
+        "core/self-evolution/craft-eval-bridge.ts"
       ],
       "tests": [
         "tests/self-evolution-branch-coverage.test.ts",
@@ -2120,13 +2124,15 @@
         "tests/self-evolution-fixtures.test.ts",
         "tests/self-evolution-governance.test.ts",
         "tests/self-evolution-hook-receipt.test.ts",
+        "tests/self-evolution-local-attestation.test.ts",
         "tests/self-evolution-next-generation.test.ts",
         "tests/self-evolution-storage.test.ts",
         "tests/self-evolution-storage-extra.test.ts",
         "tests/self-evolution-tools.test.ts",
         "tests/self-evolution-tools-branches.test.ts",
         "tests/self-evolution-tools-coverage-gaps.test.ts",
-        "tests/self-evolution-world-model.test.ts"
+        "tests/self-evolution-world-model.test.ts",
+        "tests/craft-eval-promotion-bridge.test.ts"
       ],
       "branches": true
     },

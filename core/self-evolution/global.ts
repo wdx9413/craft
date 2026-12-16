@@ -7,6 +7,10 @@ export const GLOBAL_PROJECT_MINIMUM = 3;
 export const GLOBAL_SESSIONS_PER_PROJECT = 2;
 export const GLOBAL_SCREENING_PAIRS = 3;
 export const GLOBAL_EFFECT_PAIRS = 5;
+// Craft-eval is an eligible approval authority: its signed/bound report is the
+// evidence, so a separate human signature is not required unless the operator
+// supplied one. A human may also pass an explicit approval_ref directly.
+const EVALUATOR_APPROVAL_REF = "craft-eval";
 const GLOBAL_ROLLBACK_KIND = "self_evolution_global_rollback";
 
 export interface GlobalQualificationInput {

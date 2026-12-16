@@ -6,7 +6,7 @@ autoInstallPeers: false
 # sibling checkouts into the application install.
 linkWorkspacePackages: false
 overrides:
-  craft-common-store-local: 0.21.3
+  craft-common-store-local: 0.28.0
   # Keep all sibling packages on the Node declarations already pinned by Craft.
   '@types/node': 25.9.5
   # The checked-out capability sources accept TypeScript 6; reuse Craft's lock.
@@ -17,16 +17,18 @@ allowBuilds:
 
 # Runtime dependencies are resolved by exact versions from the npm registry.
 minimumReleaseAgeExclude:
-  - '@craft/capability-codebase@0.24.0'
-  - '@craft/capability-context@0.24.0'
-  - '@craft/capability-experience@0.24.0'
-  - '@craft/capability-knowledge@0.24.0'
-  - '@craft/capability-memory@0.24.0'
-  - craft-common-store-local@0.24.0
-  - craft-common-base@0.24.0
-  - craft-common-log@0.24.0
-  - '@craft/craft-notes@0.24.0'
-  - '@craft/capability-datasec@0.24.0'
-  - craft-eval@0.24.0
-  - 'craft@0.24.0'
-  - 'craft-common-ontology@0.24.0'
+  - '@craft/capability-codebase@0.28.0'
+  - '@craft/capability-context@0.28.0'
+  - '@craft/capability-datasec@0.28.0'
+  - '@craft/capability-usage@0.28.0'
+  - '@craft/capability-experience@0.28.0'
+  - '@craft/capability-knowledge@0.28.0'
+  - '@craft/capability-memory@0.28.0'
+  - '@craft/craft-notes@0.28.0'
+  - craft-common-store-local@0.28.0
+  - craft-common-base@0.28.0
+  - craft-common-log@0.28.0
+  - craft-common-ontology@0.28.0
+  - craft-eval@0.28.0
+  - 'craft@0.28.0'
+  - craft-common-settings@0.28.0

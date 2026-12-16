@@ -15,7 +15,7 @@ import { contextAssetMatches, contextAssetRef } from 'craft-common-base/context-
  */
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, readFileSync, appendFileSync, mkdirSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { projectIdentityFromRoot } from "../scope-identity.ts";
 import type { CraftService } from "../application/craft-service.ts";
 import type { JsonObject } from "../infrastructure/store.ts";
@@ -29,7 +29,8 @@ import { SupervisorClient } from "./supervisor.ts";
 import { sanitizeCodexTaskGoal } from "../codex-task-prose.ts";
 import { validateConcept, mapLegacyKind } from 'craft-common-ontology/validation';
 import { evaluateEvolutionValue } from "../evolution-value-gate.ts";
-import { selfEvolutionLookupForContext } from "../self-evolution/tools.ts";
+import type { CraftPaths } from "../infrastructure/paths.ts";
+import { selfEvolutionLookupForContext, selfEvolutionPromoteProject, selfEvolutionRecord } from "../self-evolution/tools.ts";
 import { bindUserMemoryAccess, configuredUserMemoryScope } from "../user-memory-scope.ts";
 import { extractUserStatedOperatingSteps, decideFrozenFloorWrite, routeValueGateDecision, type FrozenFloorRules } from '@craft/capability-context';
 import { resolveFrozenFloorForProject } from "../frozen-floor-policy.ts";
@@ -44,6 +45,8 @@ import { createInteractionRecallReceipt, recallInteractionCandidates } from "../
 import { unfinishedWorkflowContext } from "../unfinished-workflow.ts";
 import { enqueueToolTraceRetry, hasPendingToolTraceRetry, processExactToolTraceRetry, processToolTraceRetryBatch, retireInactiveToolRetries, toolTraceRetryQueueStats } from "./codex-tool-trace-retry.ts";
 import { CodexExperienceProcedureUsageCapture } from "./codex-experience-procedure-usage.ts";
+import { knowledgeLocalSelfAttestedEnabled } from "@craft/capability-knowledge/local-self-attestation";
+import { notesLocalSelfAttestedEnabled } from "@craft/craft-notes";
 export { extractDurableStatements } from "../domains/durable-statements.ts";
 export { HookSignalSanitizer } from "./codex-hook-signal-sanitizer.ts";
 
@@ -172,6 +175,53 @@ function evolutionDomainFor(textValue: string): "coding" | "office" | "travel" |
   if (/(?:prompt|风格|图片|视频|幻灯片|封面|素材)/iu.test(textValue)) return "creation";
   if (/(?:论文|假设|实验|文献|反例|复现)/iu.test(textValue)) return "research";
   return "coding";
+}
+
+/**
+ * Promote a verified local turn with a self-attested verdict.
+ *
+ * The turn's own test result is the evidence. This is a local weak-trust signal:
+ * it is marked self_attested and independent=false, never presented as an
+ * independent evaluator signature. Strict deployments pass trusted_verifiers and
+ * the verdict is rejected unless a real external signature is present.
+ */
+export function promoteVerifiedTurnToProjectCurrent(paths: CraftPaths, input: {
+  scopeId: string; projectRoot: string; sessionId: string; taskId: string; turnId: string; scenarioKey: string;
+  observationId: string; verificationRef: string; statement: string; assetRef?: JsonObject;
+}): JsonObject {
+  // Any configured trust root disables the local self-attested shortcut. This
+  // mirrors the Knowledge local path instead of ignoring the trust root here.
+  if (process.env.CRAFT_TRUSTED_EVALUATORS !== undefined) {
+    throw new Error("local self-attested promotion is disabled by the configured trust root");
+  }
+  const scope = { kind: "project" as const, id: input.scopeId.startsWith("project:") ? input.scopeId : `project:${input.scopeId}` };
+  const recorded = selfEvolutionRecord(paths, {
+    evolution_binding_verified: true, project_root: input.projectRoot, scope,
+    asset_kind: "procedure", scenario_key: input.scenarioKey,
+    content_digest: stableDigest({ observation: input.observationId, statement: input.statement.slice(0, 280) }),
+    ...(input.assetRef ? { asset_ref: input.assetRef, require_existing_asset_ref: true } : {}),
+    source_refs: [{ kind: "task_trace", id: input.taskId, session_id: input.sessionId, task_id: input.taskId, digest: input.verificationRef }],
+    evidence_refs: [input.observationId],
+  }) as { record: { id: string; content_digest: string; version: number; status?: string } };
+  if (recorded.record.status === "project_current" || recorded.record.status === "project_confirmed") return {
+    candidate_id: recorded.record.id, status: recorded.record.status, attestation_mode: "local_self_attested", independent: false, idempotent: true };
+  const verdict = {
+    schema_version: "craft.self-evolution.verdict.v1",
+    candidate_id: recorded.record.id, candidate_digest: recorded.record.content_digest, candidate_version: recorded.record.version,
+    contract_id: "local:self-attested", contract_version: "craft.self-evolution.contract.v1",
+    verifier: "craft-eval", attestation_mode: "local_self_attested", independent: false,
+    verified: true, report_passed: true, evidence_ref: input.observationId, evidence_digest: input.verificationRef,
+    evaluated_at: new Date().toISOString(),
+    evaluator_session_id: `local-eval:${input.turnId}`, evaluator_task_id: `local-eval-task:${input.turnId}`,
+    source_session_id: input.sessionId, source_task_id: input.taskId, held_out: false,
+    scope_envelope: { visibility: "project", project_ids: [scope.id] },
+    gates: { scope_leak_count: 0, unsupported_claim_rate_max: 0 },
+  };
+  const promoted = selfEvolutionPromoteProject(paths, {
+    evolution_binding_verified: true, project_root: input.projectRoot, scope, candidate_id: recorded.record.id, verdict,
+  }) as { status: string; validation: { allowed: boolean; reasons: string[] } };
+  return { candidate_id: recorded.record.id, status: promoted.status, attestation_mode: "local_self_attested", independent: false,
+    ...(promoted.validation.allowed ? {} : { rejection_reasons: promoted.validation.reasons.slice(0, 3) }) };
 }
 
 /**
@@ -457,15 +507,28 @@ export class HookLearningCoordinator {
             turn_id: journal.turn_id, context_receipt_id: journal.context_receipt_id, content_stored: false });
         }
         if (typeof observation.scenario_key !== "string" || !observation.scenario_key) throw new Error("Verified observation has no scene identity");
-        this.service.selfEvolution.captureProgramMemory({
+        const programMemory = this.service.selfEvolution.captureProgramMemory({
           scenario_key: observation.scenario_key,
           domain: evolutionDomainFor(goalText),
           statement: `Verified workflow: ${goalText}`.slice(0, 280),
           steps: observedPaths,
           evidence_ids: [String(observation.id)],
           scope: { kind: String(scope.kind), id: String(scope.id) },
-        });
-      } catch { this.service.store.appendEvent("codex-hook", "codex_hook.failed", { member: "experience", event: "Stop", error_type: "program_memory_capture_failed" }); }
+        }) as JsonObject;
+        const assetRef = { kind: "program_memory_candidate", id: String(programMemory.id),
+          version: Number(programMemory.version ?? 1), digest: String(programMemory.digest) };
+        if (source?.id && projectRoot) {
+          const promoted = promoteVerifiedTurnToProjectCurrent(this.service.store.paths, {
+            scopeId: String(scope.id), projectRoot, sessionId: String(input.session_id),
+            taskId: String(source.id), turnId: String(journal.turn_id), scenarioKey: "general",
+            observationId: String(observation.id), verificationRef: stableDigest(journal.verification_receipts),
+            statement: `Verified workflow: ${goalText}`, assetRef,
+          });
+          this.service.store.appendEvent("codex-hook", "codex_hook.self_evolution_promoted", { member: "experience",
+            session_id: input.session_id, turn_id: journal.turn_id, content_free: true,
+            status: promoted.status, attestation_mode: "local_self_attested", independent: false });
+        }
+      } catch { this.service.store.appendEvent("codex-hook", "codex_hook.failed", { member: "experience", event: "Stop", error_type: "program_memory_capture_failed", content_free: true }); }
     }
     return prior ? { ...finalized, idempotent: true, next_action: "terminal_turn_already_recorded" } : finalized;
   }
@@ -620,7 +683,9 @@ export class CodexHookBridge {
           // Experience owns task finalization. It also records the one Context
           // usage receipt, so invoking the other two no-op stop handlers only
           // duplicates feedback, activation proofs, and lifecycle writes.
-          return this.stop("experience", input, projectScope);
+          // `contextComplete` keeps the local Knowledge/Notes completion running
+          // under the composed Context surface.
+          return this.stop("experience", input, projectScope, true);
         }
         return {};
       }
@@ -690,7 +755,11 @@ export class CodexHookBridge {
       try {
         const memoryOwner = memoryOwnerForProject(this.service, scope, input.cwd);
         this.service.store.bindSessionStorageHost(sessionId, sessionHost);
+        const seen = new Set<string>();
         for (const item of autoStatements) {
+          const statementDigest = stableDigest(item.statement);
+          if (seen.has(statementDigest)) continue;
+          seen.add(statementDigest);
           const decision = evaluateEvolutionValue({ statement: item.statement, source_kind: "user-statement", explicit: true,
             scope: { scope_kind: "project", scope_id: scope.id, project_scope_id: scope.id } });
           if (decision.action !== "store_as_fact" && decision.action !== "store_as_preference") continue;
@@ -710,12 +779,16 @@ export class CodexHookBridge {
           count += 1;
         }
       } catch (error) {
-        this.service.store.appendEvent("codex-hook", "codex_hook.failed", { member: "memory", event: "UserPromptSubmit", error_type: error instanceof Error ? error.name : "unknown" });
+        this.service.store.appendEvent("codex-hook", "codex_hook.failed", { member: "memory", event: "UserPromptSubmit", error_type: error instanceof Error ? error.name : "unknown", reason_code: "capture_degraded", content_free: true });
       }
     }
     if (shouldWriteKnowledge) {
       try {
+        const seen = new Set<string>();
         for (const item of autoStatements.filter((entry) => entry.kind === "rule")) {
+          const statementDigest = stableDigest(item.statement);
+          if (seen.has(statementDigest)) continue;
+          seen.add(statementDigest);
           const decision = evaluateEvolutionValue({ statement: item.statement, source_kind: "user-statement", explicit: true,
             scope: { scope_kind: "project", scope_id: scope.id } });
           if (decision.action !== "store_as_fact") continue;
@@ -732,22 +805,38 @@ export class CodexHookBridge {
             const registered = knowledgeOwner.scopeIdentityResolveProject({ project_root: input.cwd });
             if (((registered.identity as JsonObject).canonical_scope as JsonObject).id !== scope.id) throw new Error("Knowledge project binding mismatch");
           }
+          // Bounded, not confirmed: this Evidence attests that the user stated
+          // the convention, never that the convention is true.
           const evidence = knowledgeOwner.evidenceRecord({ evidence_id: evidenceId, source_type: "codex-hook",
-            claim: "user-stated-convention", confidence: "unverified",
-            locator: sessionId ?? "codex-hook" });
+            claim: "user-stated-convention", confidence: "bounded",
+            locator: sessionId ?? "codex-hook",
+            // Support independence is keyed on the source or the session; a
+            // statement without either cannot count toward any threshold.
+            metadata: { source_session_id: sessionId ?? "codex-hook",
+              ...(text(input.task_id) ? { task_id: text(input.task_id)! } : {}) } });
           const turnId = text(input.turn_id);
           if (!sessionId || !turnId) continue;
-          knowledgeOwner.knowledgeCaptureLiveHookCandidate({ kind: "rule", content: item.statement, scope: scope.id,
+          const captured = knowledgeOwner.knowledgeCaptureLiveHookCandidate({ kind: "rule", content: item.statement, scope: scope.id,
             project_root: input.cwd, evidence_ids: [evidenceId],
             source_lineage: [{ origin: "live_hook", session_id: sessionId, turn_id: turnId,
               ...(text(input.task_id) ? { task_id: text(input.task_id) } : {}), project_scope_id: scope.id,
               source_ref: { kind: "codex_hook_turn", id: turnId, digest: stableDigest({ session_id: sessionId, turn_id: turnId, statement_digest: stableDigest(item.statement) }) },
               evidence_refs: [{ kind: "evidence", id: evidence.id, version: Number(evidence.version) }] }],
-            tags: ["auto_extracted_rule"], proposed_by: sessionId });
+            tags: ["auto_extracted_rule"], proposed_by: sessionId }) as JsonObject;
+          // One support record per turn: auto-review counts it as the single
+          // independent observation a local weak-trust promotion is allowed to
+          // rely on. Without it the Claim could never satisfy any threshold.
+          const claim = captured.candidate as JsonObject | undefined;
+          if (claim && typeof claim.id === "string" && claim.status === "candidate") {
+            try {
+              knowledgeOwner.knowledgeClaimSupportRecord({ claim_id: claim.id, evidence_id: evidenceId,
+                observation_key: `codex_hook:${turnId}`, scope: String(claim.scope) });
+            } catch { /* A duplicate support must not fail the prompt. */ }
+          }
           count += 1;
         }
       } catch (error) {
-        this.service.store.appendEvent("codex-hook", "codex_hook.failed", { member: "knowledge", event: "UserPromptSubmit", error_type: error instanceof Error ? error.name : "unknown" });
+        this.service.store.appendEvent("codex-hook", "codex_hook.failed", { member: "knowledge", event: "UserPromptSubmit", error_type: error instanceof Error ? error.name : "unknown", reason_code: "capture_degraded", content_free: true });
       }
     }
     return { written, count };
@@ -855,7 +944,7 @@ export class CodexHookBridge {
             promotions: Array.isArray(captured.promotions) ? (captured.promotions as JsonObject[]).map(item => ({ tier: item.tier, auto_committed: item.auto_committed === true })) : [],
             capture_mode: "explicit", memory_written: memoryWritten };
         } catch (error) {
-          this.service.store.appendEvent("codex-hook", "codex_hook.failed", { member: "memory", event: "UserPromptSubmit", error_type: error instanceof Error ? error.name : "unknown" });
+          this.service.store.appendEvent("codex-hook", "codex_hook.failed", { member: "memory", event: "UserPromptSubmit", error_type: error instanceof Error ? error.name : "unknown", reason_code: "capture_degraded", content_free: true });
         }
       }
     }
@@ -1107,7 +1196,8 @@ export class CodexHookBridge {
     return {};
   }
 
-  private async stop(member: ComponentHookMember, input: HookInput, projectScope: HookProjectScope | null): Promise<JsonObject> {
+  private async stop(member: ComponentHookMember, input: HookInput, projectScope: HookProjectScope | null,
+    contextComplete = false): Promise<JsonObject> {
     const client = new SupervisorClient(this.service.store.paths);
     const sessionKey = sessionStorageScopeId(hookHost(input), text(input.session_id) ?? "unknown");
     let claim: string | undefined;
@@ -1183,6 +1273,7 @@ export class CodexHookBridge {
       turn_id: text(input.turn_id), memory_written: false, observation_written: finalized !== null,
       plugin_release: CRAFT_RELEASE_VERSION, hook_trusted: true, mcp_reachable: true });
     if (member === "experience") this.recordLearningStageDiagnostic(input, journal, finalized);
+    this.completeLocalContextLoops(contextComplete ? CONTEXT_MEMBERS : [member], input, projectScope, journal, contextComplete);
     this.lifecycle(member, "Stop", input);
     const guidance = [
       this.verificationGapGuidance(input, journal),
@@ -1201,6 +1292,73 @@ export class CodexHookBridge {
       ...(automaticCandidate ? { automatic_candidate: automaticCandidate } : {}) };
     } finally {
       if (claim) await client.contextRelease({ session_key: sessionKey, token: claim }).catch(() => undefined);
+    }
+  }
+
+  /**
+   * Local weak trust: finish the Knowledge and Notes loops after a turn.
+   *
+   * Knowledge: the rule captured on `UserPromptSubmit` gets its retrieval
+   * self-check and auto-review promotion here, so a verified turn makes the
+   * rule recallable on the next prompt.
+   *
+   * Notes: edited project files become pinned file Notes, are qualified in the
+   * same pass, and are confirmed by the local automated decision (never styled
+   * as a human confirmation). Both steps are store-local and bounded, and both
+   * no-op unless `CRAFT_LOCAL_SELF_ATTESTED=1` with no trust root configured.
+   */
+  private completeLocalContextLoops(members: readonly string[], input: HookInput,
+    scope: HookProjectScope | null, journal: JsonObject | null, includeNotes = false): void {
+    if (!scope) return;
+    if (knowledgeLocalSelfAttestedEnabled() && (members.includes("knowledge") || members.includes("context"))) {
+      try {
+        // The auto-review kernel compares `scopeFromKey(claim.scope).id`, which
+        // strips the `project:` prefix, so the caller passes the bare id.
+        const review = this.service.knowledgeAutoReview({ scope_kind: scope.kind,
+          scope_id: scope.id.replace(/^project:/u, ""), limit: 20 }) as JsonObject;
+        const local = review.local_self_attestation as JsonObject | undefined;
+        this.service.store.appendEvent("codex-hook", "codex_hook.knowledge_local_review", { member: "knowledge",
+          session_id: text(input.session_id), turn_id: text(input.turn_id), content_free: true,
+          attested: Number(local?.attested ?? 0),
+          promoted: Array.isArray(review.assessments) ? (review.assessments as JsonObject[]).filter(item => item.promoted === true).length : 0 });
+      } catch {
+        this.service.store.appendEvent("codex-hook", "codex_hook.failed", { member: "knowledge", event: "Stop",
+          error_type: "knowledge_local_review_failed", reason_code: "review_degraded", content_free: true });
+      }
+    }
+    if (!notesLocalSelfAttestedEnabled() || !(includeNotes || members.includes("notes") || members.includes("context"))) return;
+    const projectRoot = text(input.cwd);
+    const observed = Array.isArray(journal?.signals)
+      ? (journal.signals as JsonObject[]).filter(signal => signal.kind === "edit" && typeof signal.observed_path === "string")
+        .map(signal => String(signal.observed_path)).slice(0, 4) : [];
+    if (process.env.CRAFT_HOOK_DEBUG) hookDebug(`local notes journal=${Boolean(journal)} signals=${JSON.stringify(journal?.signals)} observed=${observed.length}`);
+    if (!observed.length || !projectRoot) return;
+    try {
+      const notes = ownedMemberService(this.service, "notes");
+      try { notes.craftNotesCreateDevice({ id: "local", note: "Local Host workstation" }); }
+      catch { /* an existing device keeps its current note */ }
+      const root = resolve(projectRoot);
+      let recorded = 0;
+      for (const observedPath of observed) {
+        // Journal paths are relative to the project root, not to the Hook process.
+        const absolute = resolve(root, observedPath);
+        const resource = relative(root, absolute);
+        if (!resource || resource.startsWith("..") || isAbsolute(resource)) continue;
+        try {
+          notes.craftNotesObserveFile({ path: absolute, device_id: "local", pin: true, project_id: scope.id,
+            note: resource.split(sep).join("/") });
+          recorded += 1;
+        } catch (error) { if (process.env.CRAFT_HOOK_DEBUG) hookDebug(`local notes observe failed: ${error instanceof Error ? error.message : "unknown"}`); }
+      }
+      if (!recorded) return;
+      const qualification = notes.craftNotesQualificationRun({ limit: 20 }) as JsonObject;
+      const confirmation = qualification.local_confirmation as JsonObject | undefined;
+      this.service.store.appendEvent("codex-hook", "codex_hook.notes_local_capture", { member: "notes",
+        session_id: text(input.session_id), turn_id: text(input.turn_id), observed: recorded, content_free: true,
+        qualified: Number(qualification.qualified ?? 0), confirmed: Number(confirmation?.confirmed ?? 0) });
+    } catch {
+      this.service.store.appendEvent("codex-hook", "codex_hook.failed", { member: "notes", event: "Stop",
+        error_type: "notes_local_capture_failed", reason_code: "capture_degraded", content_free: true });
     }
   }
 

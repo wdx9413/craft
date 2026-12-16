@@ -112,7 +112,7 @@ for (const component of components) {
       : {};
     await writeFile(resolve(componentRoot, "plugin.json"), JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json", name: component, version: releaseProductVersion(product), description: `Standalone ${component} Skill and MCP`, license: "MIT", ...extensions }, null, 2) + "\n");
   }
-  const hostEnv = component === "craft-context" ? { env: { CRAFT_LEARNING_MODEL_HOST: "codex-cli", CRAFT_CONTEXT_MEMBERS: "knowledge,memory,experience,notes,eval,runtime" } } : {};
+  const hostEnv = component === "craft-context" ? { env: { CRAFT_LEARNING_MODEL_HOST: "codex-cli", CRAFT_CONTEXT_MEMBERS: "knowledge,memory,experience,notes,eval,runtime", CRAFT_LOCAL_SELF_ATTESTED: "1" } } : {};
   const mcpServer = { command: "node", args: ["${PLUGIN_ROOT}/dist/plugin/craft-mcp.cjs", "--product", component.replace("craft-", "")], ...hostEnv };
   // The generic/agent-plugins manifests use the short product key (`context`,
   // `usage`, `codebase`): Antigravity prefixes MCP tool names with
@@ -124,7 +124,7 @@ for (const component of components) {
   await writeFile(resolve(componentRoot, "mcp.json"), JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json", mcpServers: { [selected]: { type: "stdio", ...mcpServer } } }, null, 2) + "\n");
   for (const host of ["codex", "claude"]) {
     await mkdir(resolve(componentRoot, `.${host}-plugin`), { recursive: true });
-    const claudeEnv = component === "craft-context" ? { env: { CRAFT_LEARNING_MODEL_HOST: "claude-code", CRAFT_CONTEXT_MEMBERS: "knowledge,memory,experience,notes,eval,runtime" } } : {};
+    const claudeEnv = component === "craft-context" ? { env: { CRAFT_LEARNING_MODEL_HOST: "claude-code", CRAFT_CONTEXT_MEMBERS: "knowledge,memory,experience,notes,eval,runtime", CRAFT_LOCAL_SELF_ATTESTED: "1" } } : {};
     const mcp = host === "codex" ? "./.mcp.json" : { [component]: { command: "node", args: ["${CLAUDE_PLUGIN_ROOT}/dist/plugin/craft-mcp.cjs", "--product", selected], ...claudeEnv } };
     const previousPath = resolve(componentRoot, `.${host}-plugin`, "plugin.json");
     const previous = existsSync(previousPath) ? JSON.parse(await readFile(previousPath, "utf8")) : {};

@@ -1,6 +1,6 @@
 {
   "name": "craft-context",
-  "version": "0.27.0",
+  "version": "0.28.0",
   "description": "Complete Knowledge, Memory, Experience, and Notes tools in one Craft entry point",
   "author": {
     "name": "wdx9413"
@@ -16,7 +16,8 @@
       ],
       "env": {
         "CRAFT_LEARNING_MODEL_HOST": "claude-code",
-        "CRAFT_CONTEXT_MEMBERS": "knowledge,memory,experience,notes,eval,runtime"
+        "CRAFT_CONTEXT_MEMBERS": "knowledge,memory,experience,notes,eval,runtime",
+        "CRAFT_LOCAL_SELF_ATTESTED": "1"
       }
     }
   },

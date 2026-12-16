@@ -28,12 +28,13 @@ test("request output caps are valid positive integers for both wire protocols", 
 
 test("the provider catalog declares every requested family and no secret material", () => {
   assert.deepEqual(PROVIDER_CATALOG.map((spec) => spec.provider),
-    ["codex-cli", "claude-code", "deepseek", "volcengine", "qwen", "kimi", "glm", "minimax", "gpt", "claude"]);
+    ["codex-cli", "claude-code", "deepseek", "volcengine", "qwen", "kimi", "glm", "minimax", "gpt", "claude", "magpie"]);
   const serialized = JSON.stringify(PROVIDER_CATALOG);
   for (const spec of PROVIDER_CATALOG) {
     assert.match(spec.api_key_env, /^[A-Z_][A-Z0-9_]*$/u);
     assert.ok(Object.keys(spec.models).length > 0);
-    assert.ok(spec.base_url.startsWith("https://"));
+    // Magpie is a loopback gateway; every remote provider must be HTTPS.
+    assert.ok(spec.base_url.startsWith("https://") || spec.base_url.startsWith("http://127.0.0.1:"));
     // The catalog must describe where a key lives, never what it is.
     assert.ok(!new RegExp(`"${spec.api_key_env}"\\s*:\\s*"(?!env)`).test(serialized));
   }

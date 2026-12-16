@@ -248,6 +248,7 @@ export function promoteProject(
   const now = args.now ?? new Date().toISOString();
   const status: SelfEvolutionStatus = validation.allowed ? "project_current" : "diagnostic";
   const event = { type: "evaluation", status, evidence_ref: text(verdict?.evidence_ref), evidence_digest: evaluation };
+  const attestationMode = text(verdict?.attestation_mode);
   const simEvent = {
     type: "sim.experience",
     at: now,
@@ -257,6 +258,7 @@ export function promoteProject(
     evaluation_context: {
       contract_id: text(verdict?.contract_id) || undefined,
       verifier: text(verdict?.verifier) || undefined,
+      ...(attestationMode ? { attestation_mode: attestationMode, independent: verdict?.independent === true } : {}),
       held_out: verdict?.held_out === true,
       scenario_key: record.scenario_key,
       scope: record.scope_envelope,

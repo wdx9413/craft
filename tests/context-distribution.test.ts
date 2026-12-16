@@ -45,10 +45,10 @@ test("the compact Context Agent product negotiates through Codex, Claude and por
   } finally { rmSync(data, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); }
 });
 
-test("marketplace publishes one context plugin and standalone Codebase keeps indexing deterministic", async () => {
+test("marketplace publishes one context plugin and source Codebase keeps indexing deterministic", async () => {
   const externals = externalMarketplaceProducts();
   assert(externals.some(product => product.name === "craft-context"));
-  assert(externals.some(product => product.name === "craft-codebase" && product.surface === "component-codebase"));
+  assert(!externals.some(product => product.name === "craft-codebase"), "Codebase is source-only and not published in the external marketplace");
   assert.equal(existsSync(join(root, "plugins", "craft-context", "dsh")), false, "DSH payloads are not part of the marketplace package");
   const temporary = mkdtempSync(join(tmpdir(), "craft-context-package-"));
   const repository = join(temporary, "repo"); mkdirSync(repository); execFileSync("git", ["-C", repository, "init", "-q"]); writeFileSync(join(repository, "a.ts"), "export function alpha() {}\n");

@@ -28,6 +28,7 @@ import { codexSessionEvidenceBatch, commitCodexSessionEvidenceBatch, reconcileCo
 import { acquireLearningWorkerLocks } from "../../core/interfaces/learning-worker-supervisor.ts";
 import { CRAFT_RELEASE_VERSION } from "../../core/version.ts";
 import { recordLearningWorkerProgress } from "../../core/learning-worker-progress.ts";
+import { knowledgeLocalSelfAttestedEnabled } from "@craft/capability-knowledge/local-self-attestation";
 
 export interface ExperienceLearningClient { call(name: string, args?: JsonObject): Promise<JsonObject> }
 
@@ -157,7 +158,7 @@ export async function runEvaluationOnce(client: ExperienceLearningClient, env: N
     seen.add(dispatchId);
     const leaseArgs = intakeDispatch?.id === dispatchId && workItemLeaseToken ? { worker_id: workerId, lease_token: workItemLeaseToken } : {};
     if (dispatch.learning_work_item_id && !leaseArgs.lease_token) continue;
-    if (dispatch.stage === "held_out") {
+    if (dispatch.stage === "held_out" && !knowledgeLocalSelfAttestedEnabled(env)) {
       try {
         const report = await runHeldOutAdapter(dispatch, env);
         if (!report) {

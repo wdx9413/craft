@@ -107,7 +107,7 @@
     ]
   },
   "capability-reaches-store-adapter|@craft/capability-knowledge|craft-common-store-local": {
-    "count": 23,
+    "count": 24,
     "reason": "12 of 28 imports are runtime, the highest runtime ratio, because knowledge writes claim/source records directly. Needs the RecordWriter port role first.",
     "files": [
       "craft-capability/craft-knowledge/capability.ts",
@@ -123,6 +123,7 @@
       "craft-capability/craft-knowledge/knowledge-task-effect-proof.ts",
       "craft-capability/craft-knowledge/knowledge-workbench.ts",
       "craft-capability/craft-knowledge/local-candidate-import.ts",
+      "craft-capability/craft-knowledge/local-self-attestation.ts",
       "craft-capability/craft-knowledge/organization-source-trust.ts",
       "craft-capability/craft-knowledge/project-brain.ts",
       "craft-capability/craft-knowledge/project-knowledge-content.ts",
@@ -163,11 +164,12 @@
     ]
   },
   "common-imports-store-adapter|craft-common-base|craft-common-store-local": {
-    "count": 9,
+    "count": 10,
     "reason": "Step 1. All 9 files are type-only: JsonObject (9 occurrences) and ContextReadRef (1, in capability-protocol.ts). Both must move to the contracts package; moving only JsonObject does not remove the edge.",
     "files": [
       "craft-common/craft-common-base/src/capability-protocol.ts",
       "craft-common/craft-common-base/src/context-assets.ts",
+      "craft-common/craft-common-base/src/context-feedback.ts",
       "craft-common/craft-common-base/src/digest.ts",
       "craft-common/craft-common-base/src/embedding-retrieval.ts",
       "craft-common/craft-common-base/src/memory-temporal-policy.ts",
@@ -198,5 +200,12 @@
     "count": 1,
     "reason": "Declared in craft-context/package.json, imported by zero source files. Step 5 deletes the declaration; until then it distorts publish order and version checks.",
     "files": []
+  },
+  "common-imports-store-adapter|craft-common-settings|craft-common-store-local": {
+    "count": 1,
+    "reason": "Settings persistence is storage infrastructure: the local source writes the same atomic private JSON that craft-common-store-local owns. It takes an explicit file path (no data-layout knowledge), so a future remote SettingsSource can replace it without touching callers.",
+    "files": [
+      "craft-common/craft-common-settings/src/settings-source.ts"
+    ]
   }
 }
