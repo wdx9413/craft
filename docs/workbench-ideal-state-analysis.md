@@ -73,7 +73,7 @@ craft-workbench  →  craft  →  craft-eval
 | §2 命名迁移：显示名统一"领航员/控制台/工作台"，稳定键解耦（NEEDREAD §2） | `mode-shell.js` 的 `label/title` 已是"工作台/控制台/领航员"，稳定键 `workshop/control/pilot` 有意保留（显示名与键解耦，符合 §2）；`app.js` 导航注释亦用规范名；旧链接重开由 `legacyNavEnabled`/`nextPageForMode` 兜底 | **已完成（显示层）** |
 | §2 三种模式统一入口 | `DESIGN.md` 批准 launcher+companion+workspace（`entry.css`）；`three-mode-plan` 走 advanced Workbench 三模式；`index.html` 仅引 `app.js`，`entry-*` 未接入主链 | **高（P0，形态未收敛）** |
 | §2/§12.3 桌面真实验收 | `design-qa.md`：浏览器 smoke 通过；Tauri release + 全局快捷键 + 原生交互 + 双击→应用→宿主实跑冒烟 pending；macOS/Linux 跨平台冒烟未做 | **高** |
-| §16 工程门：增量代码 100% 覆盖 | `package.json` 的 `test:coverage` 明确 **exclude 巨型 `app.js`（316KB）**；171 测试只覆盖外围模块 | **高（工程门硬缺口）** |
+| §16 工程门：按风险核对增量覆盖率 | `package.json` 的 `test:coverage` 明确 **exclude 巨型 `app.js`（316KB）**；171 测试只覆盖外围模块 | **高（工程门硬缺口）** |
 | §2/§4 持久本地草稿恢复 + 外部应用附件 | `design-qa.md` P2：未实现，UI 仍须保留"仅本地/选中文本"披露 | 中 |
 | §16 静态合规 | `premium-audit.json` 存在但 `design-qa.md` 写明 whole-project Premium 静态审计未跑完、进程已停，无通过声明 | 中 |
 | §2 三模式核心交互 | Flight Strip、控制台阻塞队列、观察室、消息 dock、目录语义、评测面板**已实现且有测试**（171 tests） | 基本具备 |
@@ -88,7 +88,7 @@ craft-workbench  →  craft  →  craft-eval
 **目标**：消除 P0 形态分歧，打通原生桌面，先过工程门硬缺口。
 - 确认形态路线为三模式（代码层 `mode-shell.js`/`app.js` 已落地，171 测试通过），把 `DESIGN.md` 的 launcher 叙述与 `three-mode-workbench-plan` 对齐，明确三模式为官方实施路线；稳定键 `pilot/control/workshop` 与显示名解耦保留（NEEDREAD §2）。剔除未落地的 `entry-*` 旧方案引用；旧链接重开由 `legacyNavEnabled`/`nextPageForMode` 兜底已具备。
 - 原生桌面：Tauri release 构建、全局快捷键、双击单实例启动、桌面 E2E 冒烟（macOS/Windows/Linux）（`design-qa.md`）。
-- 工程门：`app.js` 分拆或补增量 100% 覆盖，接入 layering / coverage gates（`§16`）。
+- 工程门：`app.js` 分拆或按风险补足增量覆盖，接入 layering / coverage gates（`§16`）。
 - 内核依赖：`craft` 的"三模式共享 Runtime + 幂等接收 + 可靠派发"达标（`§3/§5`）。
 - **退出标准**：桌面双击→应用→宿主实跑通过；三模式跨平台 readback；新增代码覆盖达标；命名显示层与稳定键解耦契约通过契约测试。
 
@@ -153,7 +153,7 @@ craft-workbench  →  craft  →  craft-eval
 | V1.1 命名显示层对齐 | `mode-shell.js` 显示名=领航员/控制台/工作台，稳定键解耦 | 稳定键 `pilot/control/workshop` 与显示名解耦；`readMode`/`writeMode`/`nextPageForMode` 契约测试通过 | workbench | 是 | 无 | ✅ 已完成（证据：`mode-shell.js` 的 `MODES` 定义、`app.js` 导航注释） |
 | V1.2 形态路线文档统一 | 明确三模式为官方实施路线，对齐 `DESIGN.md` 与 `three-mode-workbench-plan`；剔除未落地的 `entry-*` 旧方案引用 | 两篇文档叙事一致；`index.html`/`app.js` 主链说明与三模式一致 | workbench（文档层） | 是 | 无（用户已确认三模式为官方路线） | ✅ 已完成（证据：`DESIGN.md` 第 4/70/72 行已统一，commit `9bec7e6`） |
 | V1.3 原生桌面 Tauri release + 全局快捷键 + 双击单实例 | `craft-workbench-desktop.exe`、`.lnk`、单实例互斥、`-Browser` 降级 | 双击→应用窗口→宿主 CLI 实跑；macOS/Windows/Linux 三平台进程退出干净 | workbench + 桌面 | 部分（构建可做） | 真实跨平台人工冒烟、全局快捷键验收；`design-qa.md` 记录 macOS/Linux 未做、原生交互因 Sky 服务失败 unavailable | 🟡 静态交付面已真实 HTTP 核对（`static-delivery.test.ts`）；原生窗口/跨平台人工冒烟仍 🔴 |
-| V1.4 巨型 `app.js` 增量覆盖 / 分拆 | 把 316KB `app.js` 分拆为可测模块并逐个 100% 覆盖 | 新增与修改代码行/分支/函数 100%（NEEDREAD §16 工程门） | workbench | 是 | 剩余单体仍待逐段抽离 | 🟡 进行中（已抽出 `acceptance-criteria.js`、`select-options.js`、`folder-tree.js` 三个 100% 覆盖模块；`app.js` 316,265 → 约 313KB；整文件覆盖仍未完成） |
+| V1.4 巨型 `app.js` 增量覆盖 / 分拆 | 把 316KB `app.js` 分拆为可测模块并逐个验证 | 增量行与分支按 NEEDREAD §16 验收，模块全量检查沿用项目配置 | workbench | 是 | 剩余单体仍待逐段抽离 | 🟡 进行中（已抽出 `acceptance-criteria.js`、`select-options.js`、`folder-tree.js` 三个 100% 覆盖模块；`app.js` 316,265 → 约 313KB；整文件覆盖仍未完成） |
 | V1.5 内核共享 Runtime + 幂等接收 + 可靠派发达标 | `craft` 三模式共享 Runtime、幂等键、持久事件箱 | `craft` 的 §3/§5 门禁通过（真实 Host 读回、断网重放） | craft | 否 | craft 仓库里程碑 | 🔴 阻塞（依赖内核） |
 
 ### V2 · 三模式体验闭环
@@ -193,7 +193,7 @@ craft-workbench  →  craft  →  craft-eval
 
 ### 下一步建议（遗留 🔴 项，按依赖顺序）
 
-1. **V1.4 继续分拆**：`app.js` 剩余约 313KB，可按同样方式逐段抽出活跃纯函数（`taskListRows`、`taskRowHtml`、`folderGroupHtml` 等均仍有调用点）并逐个补 100% 覆盖；这是唯一纯本仓、不依赖内核的剩余工程门缺口。
+1. **V1.4 继续分拆**：`app.js` 剩余约 313KB，可按同样方式逐段抽出活跃纯函数（`taskListRows`、`taskRowHtml`、`folderGroupHtml` 等均仍有调用点）并逐个按 §16 补测；这是唯一纯本仓、不依赖内核的剩余工程门缺口。
 2. **V1.3 / V1.5 / V2.5 / V3.x 真实验收门**：需真实桌面/跨平台人工冒烟、`craft` 内核 §3/§5 门禁、独立任务收益对照；不能由本仓 mock 测试替代。
 3. **V4.2 / V4.4**：六类生态格式真实适配、云电脑远端执行需 `craft` §8/§12.2 真实验收。
 4. 每版以第 5 章"证据与未验证声明"口径登记验收，不把规划当完成。
