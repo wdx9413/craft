@@ -400,7 +400,7 @@ Experience 范围修复：新写入子记录缺父项且无可确定范围时失
 ### 2026-10-25 旧会话隔离迁移与项目内存储全量盘点
 
 - 正式数据根 `/Users/didi/.craft_data` 的迁移预检：22,249 个物理分区指针均为 `current`，0 个待迁移。`/tmp/.craft_data/memory` 的 98 个条目已逐项隔离：9 个身份缺失/不明的普通目录复制到 `~/.craft_data/quarantine/legacy-session-memory/v1/`，89 个断链的原始目标字符串写入受限权限清单；隔离区 98/98 条目经独立 SHA-256 复算，9 份载荷共 176 个文件、13,562,032 字节，0 项校验失败。旧 Memory 目录现在为空；复跑迁移预检的待处理目录数为 0。隔离内容不参与任何记忆检索或晋升。
-- 发现仓库内仍有 5 个 `.craft_data` 根：工作区父目录 8 个文件/3,727 字节；`craft` 仓库约 3.96 GB/112,099 文件；`craft-marketplace` 302,178 字节/148 文件；`net-route` 13,359,673 字节/1,750 文件；`craft-workbench` 6,022,687 字节/377 文件。`craft` 仓库内最大部分是 `codebase/indexes` 约 1.55 GB、`codebase/db` 约 1.34 GB、`codebase/snapshots` 约 814 MB、`codebase/runtime` 约 247 MB。以上只是文件系统盘点，没有读取正文、合并或删除这些数据。
+- 发现仓库内仍有 5 个 `.craft_data` 根：工作区父目录 8 个文件/3,727 字节；`craft` 仓库约 3.96 GB/112,099 文件；`craft-marketplace` 302,178 字节/148 文件；ViaSwitch 旧仓库 13,359,673 字节/1,750 文件；`craft-workbench` 6,022,687 字节/377 文件。`craft` 仓库内最大部分是 `codebase/indexes` 约 1.55 GB、`codebase/db` 约 1.34 GB、`codebase/snapshots` 约 814 MB、`codebase/runtime` 约 247 MB。以上只是文件系统盘点，没有读取正文、合并或删除这些数据。
 - 同一正式库的 Codebase checkpoint 预检为 401 个 `current`、49 个 `missing_root`、0 个 `legacy_ready`。本地代码库数据涉及多个能力与分析缓存，不能用“复制整个 `.craft_data` 到一个项目目录”的方式迁移；49 个 checkpoint 缺少可核验项目根，仍需逐项映射或隔离。项目目录迁移尚未完成；后续只读复核中源 DB 的修改时间较旧，检查时没有打开句柄，但这只是单次采样，不能证明旧路径不会被其他启动器重新写入。
 - 本轮 `craft_context_open` 对当前工作树耗时约 15.9 秒，响应标记 `partial`，包含 Codebase 预算耗尽及查询截断，返回 1 个文件引用。此为单次 MCP 调用证据，未区分冷/热启动、索引与存储阶段；说明当前 Codebase 自动准备路径仍有明显延迟，不足以给出性能分位数。
 - Codex Hook 普通 Bash 无信号快速返回已加入本地源码和打包进程回归；Hook 进程测试 7/7、全局类型检查通过。新 case 单次约 414 ms，属于隔离进程基准；尚未进入远端 main/Marketplace，也未做新 Host 并发复测。
@@ -436,7 +436,7 @@ Experience 范围修复：新写入子记录缺父项且无可确定范围时失
 
 ### 2026-10-25 Repository-local Craft data inventory refresh
 
-- The new read-only repository preflight found 12 `.craft_data` roots totaling 4,247,566,957 readable bytes (about 3.96 GiB) and 160,326 readable files: `craft` 3,964,691,722 bytes/112,101 files; `craft-marketplace` 302,178/148; workspace parent 3,727/8; `net-route` 13,359,673/1,750; `craft-workbench` 6,022,687/377; `skill-up` 58,212,456/16,981; `dforge-fe` 40,246,489/5,654; `mock_center` 28,055,810/2,926; `omni-bench` 73,472,276/16,766; `dforge-product-design` 14,632/3; `eval-all` parent 43,124/70; `d-simu` 63,142,183/3,542. Ten roots map to their exact Git root; two parent roots have no Git identity and remain unbound. One scan error (`EACCES` on `net-route/data/runtime`) means discovery is partial and could have missed a nested data root; no source files were copied, deleted, or modified.
+- The new read-only repository preflight found 12 `.craft_data` roots totaling 4,247,566,957 readable bytes (about 3.96 GiB) and 160,326 readable files: `craft` 3,964,691,722 bytes/112,101 files; `craft-marketplace` 302,178/148; workspace parent 3,727/8; the former ViaSwitch checkout 13,359,673/1,750; `craft-workbench` 6,022,687/377; `skill-up` 58,212,456/16,981; `dforge-fe` 40,246,489/5,654; `mock_center` 28,055,810/2,926; `omni-bench` 73,472,276/16,766; `dforge-product-design` 14,632/3; `eval-all` parent 43,124/70; `d-simu` 63,142,183/3,542. Ten roots map to their exact Git root; two parent roots have no Git identity and remain unbound. One scan error (`EACCES` on `data/runtime` in the former ViaSwitch checkout) means discovery is partial and could have missed a nested data root; no source files were copied, deleted, or modified.
 - The `craft` root contains its own central database (about 4 MB, 366 records), a Codebase database (about 1.34 GB, 51,414 records across 17 kinds), separate Knowledge/Memory/Experience databases, and large Codebase snapshots/indexes. The legacy Codebase database has 23 workspace checkpoints, 51 indexes, 6,590 edge routes, and 2,312 semantic file analyses. It also includes 16,561 Trace, 11,840 Trace Event, and 9,480 telemetry rows.
 - A fresh read-only comparison with `~/.craft_data/db/craft.db` confirms that the legacy Codebase database cannot be merged wholesale: all 28 `workspace` keys and all 26 `codebase_repository_state` keys overlap with different payloads; 2,261 of 2,710 `codebase_index_shard` keys overlap with identical payloads; only 3 edge-route keys overlap and those payloads match. Legacy workspace checkpoints, indexes, semantic analyses, query receipts, Trace, Trace Events and telemetry have no same-version key overlap in the current central DB. This is a key-level comparison, not proof that referenced snapshot bodies match.
 - The canonical project directory is `~/.craft_data/projects/craft--673a7e69b8c49e242277cbdb7a5937d49ebaaed60d2ee6e7da3d82bbb8c3d1dc/`; previous inventory measured it at about 2.2 GB. The current migration commands do not import the old local Codebase DB, indexes, caches and snapshots as one crash-safe operation. Two parent `.craft_data` roots have no Git root and therefore must remain unbound until an explicit owner is established. This inventory is evidence of unfinished migration, not authorization to guess ownership or delete old roots.
@@ -476,7 +476,7 @@ Experience 范围修复：新写入子记录缺父项且无可确定范围时失
 
 - 对已绑定到精确 Git 根的 18 个仓库执行只复制归档：198,024 个文件、4,690,725,394 字节。源文件保留；每个目标文件由迁移器校验大小与 SHA-256，并写入项目级及全局备份收据。
 - 独立复核再次遍历全部 198,024 个目标文件，确认文件仍存在且大小匹配、源文件仍保留、18 份双位置收据一致；另对每个项目抽样复算一个目标文件 SHA-256。迁移代码本身已逐文件校验哈希。归档不代表能力运行时已切换到这些目录，也不代表旧数据已转换成可直接读取的正式资产。
-- 仍有 3 个 `.craft_data` 根无法绑定 Git 项目身份，另有 `net-route/data/runtime` 因 `EACCES` 未能完整扫描。未绑定数据未复制；访问失败意味着发现清单仍可能不完整。Codebase 的 9 个旧检查点仍因 171 个文件与快照清单大小不符而不能恢复。
+- 仍有 3 个 `.craft_data` 根无法绑定 Git 项目身份，另有 ViaSwitch 旧工作目录下的 `data/runtime` 因 `EACCES` 未能完整扫描。未绑定数据未复制；访问失败意味着发现清单仍可能不完整。Codebase 的 9 个旧检查点仍因 171 个文件与快照清单大小不符而不能恢复。
 - Hook 性能修复当前仅在工作区：PostToolUse 的 Hook SQLite 等锁等待由 750ms 降至 100ms、无学习信号事件跳过 Store 初始化、SessionStart 走无 Store 快路径，并将 Hook 写入收据分片。隔离进程与定向测试不能替代发布后 Host 实测；当前 Host 缓存仍为 `.109`。
 
 ### 2026-10-26 Hook 超时归属与冷启动优化复核
@@ -494,16 +494,16 @@ Experience 范围修复：新写入子记录缺父项且无可确定范围时失
 - 发现旧仓库预检把“必须是 Git 根”当成项目身份前提，超出了项目存储契约。项目身份以规范路径为准，不要求 Git；但无 Git 路径只有在 `~/.craft_data/projects/<name--sha256>/project.json` 已存在且 canonical path、完整 SHA-256 和目录名全部精确匹配时才可绑定。预检只读验证，不会创建或猜测映射；无映射或映射不符仍标为 `unbound`。
 - 为上述条件新增预检与失败关闭回归，`legacy-repository-storage-preflight` 组行/分支/函数覆盖均为 100%。复扫后 `eval-all`、`worksheet-system`、`my-craft` 三个既有登记路径转为 ready，各自仍绑定原路径，没有合并子仓库身份。
 - 对这三处执行只复制归档：70、22、8 个文件，共 100 个文件、60,756 字节。源文件保留；独立复核全部目标文件的大小与 SHA-256、源文件存在性和项目级/全局收据一致性，全部通过。
-- 仍有 `net-route/data/runtime` 因 `EACCES` 未完整扫描；需要再次以可读权限核实此路径下是否隐藏额外 `.craft_data` 根。历史 Codebase 9 个快照问题也未改变。运行时读写切换和 Host `.109` 的发布后实测仍未完成。
+- 仍有 ViaSwitch 旧工作目录下的 `data/runtime` 因 `EACCES` 未完整扫描；需要再次以可读权限核实此路径下是否隐藏额外 `.craft_data` 根。历史 Codebase 9 个快照问题也未改变。运行时读写切换和 Host `.109` 的发布后实测仍未完成。
 
 ### 2026-10-26 `.115` 归档与运行态复核
 
 - 当前 Craft 源码 `main` 为 `c22ab60`（`.115`），Marketplace `main` 为 `5d6c519`。Codex CLI 刷新 Git Marketplace 后读回 Craft Context `0.12.115`；Marketplace、插件缓存和 MCP 入口包 SHA-256 均为 `f678a94c...`。MCP 进程自报 `.115`，但 `host_session_verified=false`，所以只证明当前 MCP 进程的构建身份，不证明另一个 Host 会话已切换。
-- 只读旧仓库盘点覆盖 `/Users/didi/Documents/work/my-craft`、`work/other` 和 `/private/tmp`：14 个 `.craft_data` 根中 8 个具有精确项目映射且无符号链接，可安全归档；6 个因项目身份不可用或包含符号链接而阻塞，另有 `net-route/data/runtime` 的 `EACCES` 和一个临时 Codex daemon 目录的 `EPERM` 扫描错误。
+- 只读旧仓库盘点覆盖 `/Users/didi/Documents/work/my-craft`、`work/other` 和 `/private/tmp`：14 个 `.craft_data` 根中 8 个具有精确项目映射且无符号链接，可安全归档；6 个因项目身份不可用或包含符号链接而阻塞，另有 ViaSwitch 旧工作目录下的 `data/runtime` 的 `EACCES` 和一个临时 Codex daemon 目录的 `EPERM` 扫描错误。
 - 对 8 个可绑定项目运行幂等归档复制。2 个新来源共 17,016 个文件、98,263,086 字节复制并逐文件 SHA-256 校验；另外 6 个与既有 manifest/目标一致，读回 `already_migrated`。这 8 个来源合计 4,141,023,465 字节（约 3.86 GiB），源目录全部保留。命令退出码 2 是因为 6 个不具身份映射的来源及扫描错误仍被明确阻塞，不是已迁移来源校验失败。该步骤只完成旧数据归档，不代表知识/记忆/索引运行时读取路径已切换，也不授权删除这些源目录。
 - 正式 Store 迁移 dry-run 读回 23,535 个物理分区指针均为 `current`、0 个可迁移/阻塞；对 `/tmp/.craft_data/memory` 执行带校验的隔离后，22 个断链均写入 `~/.craft_data/quarantine/legacy-session-memory/v1/` 摘要清单并退役，复扫 0 个残留会话目录，`remaining=0`。这只关闭这 22 个无内容断链，不解决仍存在于其他项目或临时目录的旧数据。
 - 当前 MCP 诊断读回：Knowledge 有 64 candidate、189 stale、1 reviewed、53 revalidation_required、仅 1 个 Evaluation Case；Memory 有 10 条反馈但 0 条已验证 helpful；Experience 有 22 条 Observation、0 个 Pattern，且没有本次调用写入 verified observation。三个能力均为 `model_effect_proven=false`，Host session 均未核验，usage measurement unavailable。产物/回执数量不是效果证据。
-- 尚未完成：身份不明的 2.96 GB 临时 Codebase 旧目录、6 个 unbound 临时 `.craft_data` 根、`net-route/data/runtime` 权限受限区域、剩余项目存量的运行时切换及停写证明；独立真实会话生成/留出集；Knowledge/Memory/Experience 效果门；Context/Codebase 真实负载性能与五语言独立评测。归档和 MCP 读回不能替代这些验收。
+- 尚未完成：身份不明的 2.96 GB 临时 Codebase 旧目录、6 个 unbound 临时 `.craft_data` 根、ViaSwitch 旧工作目录下的 `data/runtime` 权限受限区域、剩余项目存量的运行时切换及停写证明；独立真实会话生成/留出集；Knowledge/Memory/Experience 效果门；Context/Codebase 真实负载性能与五语言独立评测。归档和 MCP 读回不能替代这些验收。
 
 ### 2026-10-26 HoH 迭代控制审查与候选评测绑定修复
 
