@@ -5,7 +5,7 @@ import { createRequire, syncBuiltinESMExports } from "node:module";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { PROVIDER_CATALOG, type ChatRequest, type ChatResult, type ModelProviderSpec, type ModelTransport } from "../core/model-gateway.ts";
-import { craftPaths, dataRoot, ensureProjectStorageDirectory } from "../core/infrastructure/paths.ts";
+import { craftPaths, dataRoot, ensureProjectStorageDirectory, projectStorageIdentity } from "../core/infrastructure/paths.ts";
 import type { JsonObject } from "../core/infrastructure/store.ts";
 import { runKnowledgeScenarioClassificationOnce, type KnowledgeClassificationClient } from "../deploy/experience-learning/knowledge-classification.ts";
 import { linkDirectory } from "./symlink-support.ts";
@@ -476,6 +476,17 @@ test("background classification resolves the new shared project content director
   }
 });
 
+// Old references point into data/projects/<identity>; the registered storage itself is now in the project.
+async function centralProjectClaim(paths: ReturnType<typeof craftPaths>, project: string) {
+  const local = ensureProjectStorageDirectory(paths, project);
+  const directory = join(paths.root, 'projects', projectStorageIdentity(project).directory_name);
+  await mkdir(join(directory, 'knowledge', 'md'), { recursive: true });
+  const mapping = join(directory, 'project.json');
+  const valid = await readFile(join(local, 'project.json'), 'utf8');
+  await writeFile(mapping, valid);
+  return { local, directory, mapping, valid, contentPath: join(directory, 'knowledge', 'md', 'claim.md') };
+}
+
 test("background project inference rejects malformed or redirected central project identity manifests", async () => {
   const root = await mkdtemp(join(tmpdir(), "craft-knowledge-project-manifest-"));
   const previous = process.env.CRAFT_DATA_DIR;
@@ -483,9 +494,7 @@ test("background project inference rejects malformed or redirected central proje
   try {
     await mkdir(project); await mkdir(otherProject); await mkdir(paths.root);
     process.env.CRAFT_DATA_DIR = paths.root;
-    const directory = ensureProjectStorageDirectory(paths, project);
-    const mapping = join(directory, "project.json"), contentPath = join(directory, "knowledge", "md", "claim.md");
-    const valid = await readFile(mapping, "utf8");
+    const { directory, mapping, contentPath, valid } = await centralProjectClaim(paths, project);
     const malformed = [
       async () => { await rm(mapping, { force: true }); await mkdir(mapping); },
       async () => { await writeFile(mapping, "{"); },
@@ -529,8 +538,7 @@ test("background project inference fails closed if registered storage disappears
   try {
     await mkdir(project); await mkdir(paths.root);
     process.env.CRAFT_DATA_DIR = paths.root;
-    const directory = ensureProjectStorageDirectory(paths, project);
-    const contentPath = join(directory, "knowledge", "md", "claim.md");
+    const { local: directory, contentPath } = await centralProjectClaim(paths, project);
     const f = fixture(undefined, "reviewed", "project:demo", provider, contentPath);
     const originalLstat = fs.lstatSync;
     (fs as unknown as { lstatSync: typeof fs.lstatSync }).lstatSync = ((path: Parameters<typeof fs.lstatSync>[0], ...args: Parameters<typeof fs.lstatSync>[1][]) =>

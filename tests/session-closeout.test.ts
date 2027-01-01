@@ -114,7 +114,7 @@ test("Session Closeout request identity is idempotent and the report excludes ow
 test("Session Closeout is registered with the memory discovery surface", () => {
   const tool = ACTIVE_TOOLS.find(item => item.name === "craft_session_closeout");
   assert.deepEqual((tool?.inputSchema.properties as Record<string, { enum?: string[] }>).action?.enum, ["run", "get", "resume"]);
-  const discovered = discoverContextTools({ intent: "memory" });
+  const discovered = discoverContextTools({ intent: "memory", include_all: true });
   assert((discovered.tools as Array<{ name: string }>).some(item => item.name === "craft_session_closeout"));
   assert(surfaceToolNames("component-context-daily").includes("craft_session_closeout"));
 });

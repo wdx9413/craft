@@ -11,11 +11,11 @@ Last verified: 2026-12-06
 
 | 仓库 | 角色 | 拥有 | 不拥有 |
 |---|---|---|---|
-| `craft` | 内核、运行时、控制面、文档中心 | Core、Policy、Runtime、MCP/CLI 入口、跨仓文档 | 子能力实现、UI、发布物 |
+| `craft` | 终端 Agent 和运行时 | CLI、模型配置、工具、会话、证据、MCP 和跨仓约定 | 子能力实现、桌面交互、多项目调度 |
 | `craft-common` | 叶子基础设施包 | base / log / ontology / store-local | 任何 capability、core 源码 |
 | `craft-capability` | 能力包 | knowledge / memory / experience / codebase / context / datasec / notes | 内核、评测引擎、发布仓 |
 | `craft-eval` | 评测执行器 | Suite/Case 执行、判分、比较、证据 | 上线决策、路由、权限 |
-| `craft-workbench` | UI 与桌面 | 页面、组件、Tauri、桌面桥接 | 业务状态、存储、评测 |
+| `craft-workbench` | 独立工作台 | 目标台账、排队、工具接力、用户决定、桌面与页面 | 各客户端的原生会话、登录凭据、独立评测 |
 | `craft-marketplace` | 发布与分发 | 插件 manifest、bundle、catalog、release provenance | 源码、测试、依赖目录 |
 
 ## 依赖图
@@ -55,7 +55,7 @@ flowchart TD
     CSTORE["craft-common-store-local"]
   end
 
-  WB -->|"npm: craft"| CR
+  WB -->|"旧 Web 入口的 npm 依赖"| CR
   CR -->|"npm"| CTX
   CR --> KN
   CR --> MEM
@@ -95,7 +95,7 @@ flowchart TD
 - `craft-common` 是叶子层，不依赖任何 Craft 包，因此可以被所有上层复用而不产生环。
 - `craft-capability` 只依赖 `craft-common-*`，以及包名依赖本仓库内的其他能力；它**不依赖内核**，所以内核可以替换装配方式而不动能力源码。
 - `craft` 是唯一同时依赖能力包和 `craft-eval` 的仓库；它通过 npm 包名拿到实现，不持有能力源码。
-- `craft-workbench` 只依赖 `craft`，通过本地 HTTP 服务通信，不直接访问数据库。
+- 默认 Desk 用各客户端的进程接口，不连接其他仓库的数据库。选择 Craft 时采用[执行协议](../technical/modules/cli-exec.md)；旧 Web 入口才用已安装的 `craft` 包和本地 HTTP。工作台保留自己的任务记录。
 - `craft-marketplace` 没有根 `package.json`，只保存打包产物和 provenance。
 
 ## 已知的错误边
@@ -129,11 +129,7 @@ flowchart TD
 
 ## 版本与发布顺序
 
-发布顺序必须遵循依赖方向：
-
-```text
-craft-common → craft-capability → craft-eval → craft → craft-workbench → craft-marketplace
-```
+按实际依赖发布，不把六仓绑成一场发布。基础包先于消费它的能力包。更新 CLI 所依赖的包后再构建 CLI；工作台只在改变执行协议时做兼容联测。插件在 `craft-capability` 维护，由 `craft-marketplace` 分发。核对市场记录的源码提交、载荷摘要和三端安装状态，不能从 CLI 版本推断插件已经升级。
 
 `linkWorkspacePackages: false` 是刻意设置：仓库内不自动 link 兄弟 checkout，所有跨仓依赖都走 registry。本地联调时用本地 Verdaccio，而不是 junction。
 

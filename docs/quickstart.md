@@ -1,89 +1,67 @@
-# Craft 快速入门（5 分钟）
+# 第一次使用 Craft CLI
 
-本页面向第一次接触 Craft 的人：装好、连上宿主、跑通一次"能力发现 → 执行 → 证据"的最小闭环。完整概念见 [产品概览](product/overview.zh-CN.md)，全部术语见 [CONTEXT.md](../CONTEXT.md)。
+在要处理的项目目录打开终端。需要 Node.js 23 或更高版本。已安装的 `craft` 如果没有 `exec` 命令，请先确认版本，别把旧版 `run` 的派发号当成会话号。
 
-## Craft 现在是什么
-
-当前形态是**跨宿主治理插件层**：它装进 Codex CLI、Claude Code、DeepSeek Harness 或任意 MCP Host，统一管理能力（Skill）目录、授权、证据与评测门禁；实际执行仍发生在宿主里。长期目标是自主 Agent 平台，见 [产品路线](product/roadmap.zh-CN.md)。
-
-## 安装与初始化
-
-要求 Node.js 23+。
-
-```bash
-npm install -g github:wdx9413/craft
-craft init --mode provider          # 当前主线形态；交互式可直接运行 craft init
+```sh
+craft version
+craft --help
 ```
 
-数据全部写在 `~/.craft_data`（可用 `CRAFT_DATA_DIR` 改位置），不碰你的业务目录。`craft paths` 可查看布局。
+源码环境已有依赖时，可以用 `node core/cli.ts` 代替 `craft`。安装和构建要求见 [README](../README.md#安装)。
 
-## 挂载一个能力目录并检索
+## 选一种方式开始
 
-任何包含 `SKILL.md` 的目录都可以作为能力来源（Source Mount）：
+**以前配过模型。** 先运行 `craft model list`。左边是配置 ID，右边是发给网关的模型名。例如 `magpie  group/free`，只想试用这一次：
 
-```bash
-craft source add ~/my-skills        # 登记并扫描；重复登记幂等，支持软链接
-craft source list
-craft capability search "需求澄清"   # 只返回候选摘要，不把全文塞进上下文
+```sh
+craft exec --probe --model magpie
+craft exec --model magpie "读一下 sample.txt，告诉我里面的编号"
+craft chat --model magpie
 ```
 
-相同内容的多个镜像归并为一个逻辑能力；同名不同内容会显式报冲突，绝不静默覆盖。
+有已登记的模型、还没选默认时，直接运行 `craft` 就能为本次对话选一个。它和 `--model` 一样，不修改默认选择。要让工作台也使用这个配置，执行 `craft model use magpie`，再回工作台刷新。旧版本只在本机回环地址保存的网关密钥可以沿用，密钥不会复制到会话或新配置。免费组由网关管理，组名不保证上游始终免费，也不代表模型一定运行在这台电脑上。
 
-## 接入宿主（三选一）
+**第一次配置模型 API。** 先在当前环境配置密钥。下面的地址、模型名和环境变量名是示例，请换成自己的。不要把密钥值写在命令里。
 
-- **Codex CLI 插件**：把本仓库加为插件市场来源（固定 Tag），并确保稀疏检出包含 `plugins` 和 `.agents`；市场条目固定指向 `./plugins/craft`，插件只读取该目录中的 manifest、Skill 和 MCP bundle。旧快照若提示插件源路径不是目录，需要删除后重新添加 marketplace。
-- **Claude Code 插件**：同上，读 `.claude-plugin/plugin.json`。
-- **任意 MCP Host**：
-
-```json
-{ "mcpServers": { "craft": { "command": "craft-mcp", "args": [] } } }
+```sh
+craft provider add office --base-url https://gateway.example/v1 --model example-model --api-key-env OFFICE_MODEL_KEY
+craft model list
+craft model use office
+craft auth status
+craft exec --probe
 ```
 
-接入后，宿主里的 Craft Skill 会对复杂目标自动走 `craft_default_route`：优先选中已验证 Workflow，否则建立可续接的安全路线；短问答不建路线。
+默认使用 OpenAI 兼容的 Chat Completions 协议。服务商提供 Anthropic Messages 时，加 `--protocol anthropic`。不同服务商分开配置凭据。`ready: true` 说明本机有配置，并未请求模型。第一次真正发送前，确认工作目录和资料可以交给这家服务商。
 
-## 跑通一次最小闭环
+**已有原生客户端。** 在交互终端执行 `craft auth login codex` 或 `craft auth login claude`，由原客户端完成登录。首次运行 `craft init` 选择相应客户端。订阅不等于 API 余额，这条路径不会把订阅令牌交给第三方。工作台里直接选原生客户端即可，不用绕道 Craft CLI。
 
-1. 宿主里提出一个多步目标 → Craft 建 Task 并路由；
-2. 执行中产生 Artifact/Evidence（`craft_artifact_register` / `craft_evidence_record`）；
-3. 跨会话说"继续上次的 X" → `craft_default_route_find` 恢复唯一活动路线；
-4. 成功路径经两条以上独立通过路线后可提炼为 `draft` Workflow，再经评测门禁晋级。
+## 问一个能核对的问题
 
-## 本地工作台（可选）
-
-```bash
-craft serve --port 4173   # 只监听本机的 Workbench Web
-craft home                # 任务、成果、预算、运行与健康的统一投影
-craft inbox list          # 审批、恢复、后台异常等待处理卡片
-craft worker tick         # 一次安全维护循环（回收过期 Lease 等）
+```sh
+craft exec "找出当前目录里说明如何运行测试的文件，给出原文依据。只读。"
+craft sessions
 ```
 
-## 概念地图
+`craft` 进入连续对话。`/new` 重新读取配置，显示当前模型与服务地址，另起会话。`/exit` 退出。在原目录用 `craft resume <会话编号> "空表测试在哪里？"` 追问，不传问题就进入交互模式。接续时带上原目标和最近回复的摘录。如果在另一个窗口换了模型，旧对话会在发送前停下。
 
-```mermaid
-flowchart TD
-  G[目标] --> R[默认路由 craft_default_route]
-  R -->|匹配| W[已验证 Workflow 精确版本]
-  R -->|不匹配| S[安全 Host 路线]
-  W --> X[宿主内执行 Codex/Claude/DSH]
-  S --> X
-  X --> E[证据 Evidence + Artifact]
-  E --> V[验证：程序/模型/人工/业务 Grader]
-  V --> EV[评测 Eval + Signoff 门禁]
-  EV -->|晋级| W
-  EV -->|经验沉淀| P[模式与 Skill 候选]
+默认只读。`craft exec --edit "修正说明里的命令"` 需要交互终端确认。直连模型可以在已有目录中新建短文本，也能提议修改已有的普通 UTF-8 文本文件（最多 256 KiB）。每次写入单独确认并回读。新建时遇到同名文件就停，修改时原文变了就拒绝旧补丁。原生客户端的编辑权限和工具由该客户端控制。管道和工作台不能用这个选项。
+
+要核对文件本身，可以给出一个能实际检查的条件。例如说明里应该有 `npm test`：
+
+```sh
+craft exec --edit --expect-file README.md --expect "npm test" "把测试说明改成项目现在用的命令"
+craft exec --edit --expect-file result.txt --expect "合计" "汇总 sample.csv，在 result.txt 中写出合计"
 ```
 
-记住一条主线：**目标 → 路由 → 宿主执行 → 证据 → 评测 → 经验回流**。其余概念都挂在这条线上。
+只读任务需要指定已有文件。加上 `--edit` 后也可以核对准备新建的文件，父目录要已存在。指定核对条件不会授权写入。
 
-## 最小术语表（先认这 6 个）
+即使模型回复“已经改好”，Craft 也要重新读文件，找不到指定文字就报失败。这只能证明这段文字存在，不代表测试跑过。省略 `--expect-file` 时只检查回复。
 
-| 术语 | 一句话 |
-| --- | --- |
-| Capability / Source | 可被发现和授权的能力单元（如 Skill）；Source 是挂载它的目录 |
-| Task | 持久任务：目标、进度、决策、产物的载体，跨会话可恢复 |
-| Workflow | 版本化的成功路径，只在精确版本执行 |
-| Evidence | 一次执行的可审计证据，程序证明与模型自述严格区分 |
-| Trial / Evaluation | 不可变的运行记录与评测；晋级和回滚都靠它 |
-| Signoff | 判定某个精确版本是否达到复用标准的策略 |
+脚本调用用 `craft exec --json --read-only -`。把目标写到标准输入后关闭输入流。[协议](technical/modules/cli-exec.md)说明哪些结果可以继续。
 
-其余术语（Activation Profile、Context Capsule、Execution Decision 等）在需要时查 [CONTEXT.md](../CONTEXT.md)。
+## 已有工具如何接入
+
+- 只在其他应用中用插件：`craft init --mode provider`，再按 [MCP 接入说明](../README.md#通用-mcp)配置。已在使用独立 Agent 时无需重新初始化。
+- 按需登记自己的技能：`craft source add <技能目录>`，再执行 `craft capability search "需求澄清"`。检索不等于执行或授权。
+- 想同时管理多项任务：独立安装 Craft Workbench。没装 Craft CLI 也能使用已有客户端。
+- 排查问题：`craft paths` 查看本机数据目录，`craft doctor` 查看状态。用 `CRAFT_DATA_DIR` 可以隔离测试与日常数据。

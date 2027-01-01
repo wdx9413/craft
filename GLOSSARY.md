@@ -7,6 +7,18 @@ Last verified: 2026-12-06
 
 Craft Learning turns scoped observations and work outcomes into revisable candidates; independent support and evaluation govern their promotion. Knowledge, Memory and Experience keep separate ownership and storage while sharing stable project identity and Context receipts.
 
+**Craft CLI**:
+A terminal agent that executes one task at a time and owns its sessions. It can work independently or take a turn delegated by **Workbench**.
+_Avoid_: Required desktop backend
+
+**Workbench**:
+The desktop application that coordinates work across clients and presents decisions to the user.
+_Avoid_: A skin for the terminal
+
+**Human effort**:
+Time a person actively spends explaining, deciding, inspecting and reworking a task, including unsuccessful attempts.
+_Avoid_: Elapsed runtime or time a window stayed open
+
 **Knowledge**:
 A revisable claim about a subject, with sources, evidence, applicability and uncertainty.
 _Avoid_: Treating an unsupported inference as an established fact

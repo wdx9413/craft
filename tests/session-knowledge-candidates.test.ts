@@ -764,6 +764,10 @@ test("held-out evaluation records only terminal Trace references and leaves fail
         craft_knowledge_semantic_review_packet: () => ({ status: "ready", claim_status: "candidate", packet: { claim: { id: "candidate-claim", version: 1,
           identity_digest: "candidate-identity", content_digest: "candidate-content", content: "稳定规则" } } }) });
       const excerpt = await readCodexSessionTaskExcerpt(String(f.task.task_id), { sessions_root: f.sessions, state_file: f.state, expected_partition: "held_out" });
+      assert.equal(excerpt.status, 'ready', String(excerpt.reason));
+      assert.ok(typeof excerpt.project_scope_id === 'string' && excerpt.project_scope_id === f.task.project_scope_id);
+      assert.ok(Array.isArray(excerpt.verification_artifacts) && excerpt.verification_artifacts.length > 0);
+      assert.ok(excerpt.task_goal);
       const { task_goal: _taskGoal, ...missingGoal } = excerpt;
       await assert.rejects(runSessionKnowledgeEvaluationOnce({ client: fixture.client, providers: [provider],
         transport: { async complete() { return { text: JSON.stringify({ decision: "labeled", expected_claim_ids: ["candidate-claim"] }), model: "test-model", usage: null }; } }, state_file: f.workerState,
@@ -1994,11 +1998,12 @@ test("Experience candidate source retains failed outcomes and rejects unbound pr
 
 test("Experience insight candidates persist by project with deduplication and unsafe content rejection", async () => {
   const f = await setup("candidate_generation", false, false);
+  const store = await new CraftStore(craftPaths(join(f.root, "insight-data"))).open();
   try {
     const scope = String(f.task.project_scope_id);
-    stateTestStore.create("scope_alias", `insight-alias-${Date.now()}`, { status: "active", alias_kind: "path", alias: f.project,
+    store.create("scope_alias", "insight-alias", { status: "active", alias_kind: "path", alias: f.project,
       alias_digest: stableDigest(f.project), scope: { kind: "project", id: scope } });
-    const service = new CraftService(stateTestStore);
+    const service = new CraftService(store);
     const input = { scope, source_ref: { kind: "verified_host_archive", project_scope_id: scope, task_id: f.task.task_id,
       session_id: f.sessionId, turn_id: "turn-1", source_digest: f.task.source_ref }, title: "依赖升级检查",
       applies_when: "项目依赖发生升级", insight: "需要区分测试结果与任务结论", uncertainty: "单次经验仍需后续验证" };
@@ -2008,14 +2013,14 @@ test("Experience insight candidates persist by project with deduplication and un
     assert.equal(saved.scope, scope);
     assert.equal(saved.lifecycle, "candidate");
     assert.equal(saved.routeable, false);
-    assert.equal(stateTestStore.get("experience_procedure", String(saved.id)).insight, input.insight);
+    assert.equal(store.get("experience_procedure", String(saved.id)).insight, input.insight);
     assert.equal(service.experienceProcedures.captureInsightFromHost(input).idempotent, true);
     assert.throws(() => service.experienceProcedures.gate({ procedure_id: saved.id, passed: true }), /cannot pass Procedure gates/u);
     assert.throws(() => service.experienceProcedures.skillExport({ procedure_id: saved.id }), /routeable/u);
     assert.throws(() => service.experienceProcedures.captureInsightFromHost({ ...input, insight: "不同内容" }), /different candidate/u);
     assert.throws(() => service.experienceProcedures.captureInsightFromHost({ ...input, source_ref: { ...input.source_ref, task_id: "other" }, insight: "password=abcdefghijk" }), /unsafe/u);
     assert.throws(() => service.experienceProcedures.captureInsightFromHost({ ...input, source_ref: { ...input.source_ref, project_scope_id: `project:${"f".repeat(64)}` } }), /source/u);
-  } finally { await rm(f.root, { recursive: true, force: true }); }
+  } finally { store.close(); await rm(f.root, { recursive: true, force: true }); }
 });
 
 
@@ -2268,7 +2273,7 @@ test("an explicit continuation cannot cross an aborted turn or a hidden instruct
 test("five explicit continuation turns persist and recall through the owned Experience service", async () => {
   const f = await setup("candidate_generation", false, false, false, "无关的数据库备份策略");
   const originalEntrypoint = process.argv[1];
-  process.argv[1] = resolve("bin/craft-mcp.ts");
+  process.argv[1] = resolve(import.meta.dirname, "../bin/craft-mcp.ts");
   const env = { ...process.env, CRAFT_DATA_DIR: join(f.root, "owned-data"), CODEX_HOME: f.root };
   let experience: Awaited<ReturnType<typeof openCapabilityService>> | undefined;
   let runtime: Awaited<ReturnType<typeof openCapabilityService>> | undefined;
@@ -2934,7 +2939,13 @@ test("insight security policy fails closed and honors Host-selected custom rules
     await symlink(path, link);
     assert.equal(loadInsightDataSecurityPolicy({ CRAFT_DATASEC_RULES: link }), null);
     await chmod(path, 0o666);
-    assert.equal(loadInsightDataSecurityPolicy({ CRAFT_DATASEC_RULES: path }), null);
+    // Windows reports synthetic mode bits. The trust check still rejects links on that platform.
+    if (process.platform === "win32") {
+      assert.deepEqual(loadInsightDataSecurityPolicy({ CRAFT_DATASEC_RULES: path })?.policy, policy.policy);
+      assert.equal(loadInsightDataSecurityPolicy({ CRAFT_DATASEC_RULES: link }), null);
+    } else {
+      assert.equal(loadInsightDataSecurityPolicy({ CRAFT_DATASEC_RULES: path }), null);
+    }
     await chmod(path, 0o600);
     await writeFile(path, JSON.stringify([{ name: "customer_marker", pattern: "different" }]));
     assert.notEqual(loadInsightDataSecurityPolicy({ CRAFT_DATASEC_RULES: path })?.digest, policy.digest);

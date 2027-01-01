@@ -7,14 +7,14 @@ import test from "node:test";
 import { LEDGER_MIN_OBSERVATIONS } from "../core/eval-suite.ts";
 
 const root = mkdtempSync(join(tmpdir(), "craft-eval-report-test-"));
+// The Craft-owned suite moved out of the independent evaluator. Run its offline DataSec cases only.
+const run = (extra: string[] = []) => execFileSync(process.execPath,
+  ["--experimental-strip-types", "eval-conformance/suite.ts", "datasec", ...extra],
+  { cwd: process.cwd(), encoding: "utf8", stdio: 'pipe', env: { SystemRoot: process.env.SystemRoot, TEMP: root, TMP: root,
+    HOME: root, USERPROFILE: root, CRAFT_DATA_DIR: join(root, 'data'), CRAFT_EVAL_BASE_URL: "" } });
 
 test("a report is written only on request, never overwrites, and carries no credential", () => {
   const reportPath = join(root, "run.json");
-  // `datasec` is a kernel-only scope: no model is needed, so this check is
-  // offline and fast. It still exercises the real CLI report path.
-  const run = (extra: string[] = []) => execFileSync(process.execPath,
-    ["--experimental-strip-types", "node_modules/craft-eval/dist/src/suite.js", "datasec", ...extra],
-    { cwd: process.cwd(), encoding: "utf8", env: { ...process.env, CRAFT_EVAL_BASE_URL: "" } });
 
   const withoutReport = run();
   assert.doesNotMatch(withoutReport, /report written/u, "no file is written unless --report is passed");
@@ -47,9 +47,7 @@ test("a report is written only on request, never overwrites, and carries no cred
   // An existing report is never overwritten: the caller must choose a new path,
   // so a baseline cannot be silently replaced by a later candidate run.
   const before = readFileSync(reportPath, "utf8");
-  let rejected = false;
-  try { run(["--report", reportPath]); } catch { rejected = true; }
-  assert.equal(rejected, true);
+  assert.throws(() => run(["--report", reportPath]), /EEXIST/u);
   assert.equal(readFileSync(reportPath, "utf8"), before);
 
   // A second explicit path produces a second comparable artifact.
@@ -61,13 +59,7 @@ test("a report is written only on request, never overwrites, and carries no cred
 });
 
 test("missing --report value fails fast rather than writing to a guessed path", () => {
-  let failed = false;
-  try {
-    execFileSync(process.execPath,
-      ["--experimental-strip-types", "node_modules/craft-eval/dist/src/suite.js", "datasec", "--report"],
-      { cwd: process.cwd(), encoding: "utf8", env: { ...process.env, CRAFT_EVAL_BASE_URL: "" } });
-  } catch { failed = true; }
-  assert.equal(failed, true);
+  assert.throws(() => run(["--report"]), /--report requires a new output path/u);
 });
 
 test.after(() => rmSync(root, { recursive: true, force: true }));

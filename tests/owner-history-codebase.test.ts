@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { ensureProjectStorageDirectory } from "craft-common-store-local/paths";
+import { ensureProjectStorageDirectory, projectStorageIdentity } from "craft-common-store-local/paths";
 import { digestJson, stableDigest, stableDigestStreaming } from "craft-common-base/digest";
 import { craftPaths } from "../core/infrastructure/paths.ts";
 import { CodebaseHistoryBindings, codebaseGraphMatches } from "../core/owner-history-codebase.ts";
@@ -106,6 +106,67 @@ test("artifact directories require a managed snapshot and matching non-linked pr
     mkdirSync(join(f.project,"codebase","snapshots","missing_anchor","checkpoint_unanchored"),{recursive:true});
     const unanchored=f.bindings();assert.deepEqual(unanchored.artifactDirectories({workspace_id:"missing_anchor",checkpoint_id:"checkpoint_unanchored"}),[]);
   } finally {f.close();}
+});
+
+test('an index can only open graph files and bind nodes for its own checkpoint revision',()=>{
+  const f=fixture();
+  try {
+    const other=join(f.root,'other');mkdirSync(other);
+    const second=ensureProjectStorageDirectory(f.paths,other);
+    const snapshot=join(second,'codebase','snapshots','workspace_fixture','checkpoint_fixture');
+    mkdirSync(snapshot,{recursive:true});writeFileSync(join(snapshot,'sample.ts'),'different');
+    const digest=createHash('sha256').update('different').digest('hex');
+    const entries=[{path:'sample.ts',digest,size_bytes:9}];
+    f.insert('workspace','workspace_fixture',{root_path:other,state_revision:2},2);
+    f.insert('workspace_checkpoint','checkpoint_fixture',{workspace_id:'workspace_fixture',state_revision:2,snapshot_root:snapshot,entries},2);
+    const graph={nodes:[{path:'sample.ts',source_digest:digest}],edges:[]};
+    f.insert('codebase_index','wrong-node',{...f.index,shard_ids:['foreign'],shard_digests:[stableDigest(graph)]});
+    const bindings=f.bindings();
+    const graphPath=(dir:string)=>join(dir,'codebase','indexes','workspace_fixture','graph_records');
+    assert.deepEqual(bindings.artifactDirectories(f.index),[graphPath(f.project)]);
+    assert.deepEqual(bindings.artifactDirectories({...f.index,snapshot_digest:stableDigest(entries)}),[graphPath(second)]);
+    assert.deepEqual(bindings.artifactDirectories({...f.index,snapshot_digest:undefined,input_digest:'legacy',analyzer:'ts',analyzer_version:'1'}),[]);
+    assert.equal(bindings.binding('codebase_index_shard','foreign',1,{...graph,node_count:1,edge_count:0,graph_digest:stableDigest(graph)}),null);
+  } finally { f.close(); }
+});
+
+test('a legacy runtime snapshot or a linked storage alias does not authorize a graph directory',()=>{
+  const f=fixture();
+  try {
+    const alias=join(f.root,'other-storage');symlinkSync(f.project,alias,'junction');
+    const runtime=join(f.paths.runtimeDir,'workspaces','workspace_fixture','snapshots','runtime_snapshot');
+    const linked=join(alias,'codebase','snapshots','workspace_fixture','alias_snapshot');
+    for(const snapshot of [runtime,linked]){
+      mkdirSync(snapshot,{recursive:true});
+      const id=snapshot===runtime?'runtime_snapshot':'alias_snapshot';
+      f.insert('workspace_checkpoint',id,{workspace_id:'workspace_fixture',state_revision:1,snapshot_root:snapshot,entries:[]});
+      const index={...f.index,checkpoint_id:id,snapshot_digest:stableDigest([])};
+      const bindings=f.bindings();
+      assert(bindings.binding('codebase_index','index',1,index));
+      assert.deepEqual(bindings.artifactDirectories(index),[]);
+    }
+  } finally { f.close(); }
+});
+
+test('historical central graphs require a matching identity even when a live project mapping also exists',()=>{
+  const f=fixture();
+  try {
+    const identity=projectStorageIdentity(f.repository);
+    const central=join(f.paths.root,'projects',identity.directory_name);
+    const add=(base:string,id:string)=>{
+      const snapshot=join(base,'codebase','snapshots','workspace_fixture',id);
+      mkdirSync(snapshot,{recursive:true});
+      f.insert('workspace_checkpoint',id,{workspace_id:'workspace_fixture',snapshot_root:snapshot,state_revision:1,entries:[]});
+      return {...f.index,checkpoint_id:id,snapshot_digest:stableDigest([])};
+    };
+    const old=add(central,'historical'),external=add(join(f.root,'outside'),'foreign');
+    const marker=join(central,'project.json');
+    writeFileSync(marker,readFileSync(join(f.project,'project.json')));
+    const bindings=f.bindings();
+    assert.deepEqual(bindings.artifactDirectories(old),[join(central,'codebase','indexes','workspace_fixture','graph_records')]);
+    assert.deepEqual(bindings.artifactDirectories(external),[]);
+    writeFileSync(marker,'{}');assert.deepEqual(bindings.artifactDirectories(old),[]);
+  } finally { f.close(); }
 });
 
 test("snapshot capture failures quarantine only that binding and reserve failures remain fatal",()=>{

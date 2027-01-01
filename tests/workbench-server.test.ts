@@ -952,10 +952,13 @@ test("Workbench exposes the native tool catalog and a token-gated trial call", a
   assert.equal(Array.isArray(costs.capabilities), true);
   assert.ok(costs.token_totals === null || typeof costs.token_totals === "number");
   assert.deepEqual(JSON.parse(app.handle({ method: "GET", path: "/api/workbench/experience/procedures", token: "secret" }).body).procedures, []);
-  f.store.create("experience_procedure", "runbook-to-revoke", { scope: "global", lifecycle: "candidate", routeable: false,
+  f.store.create("experience_procedure", "runbook-to-revoke", { scope: "global:global", lifecycle: "candidate", routeable: false,
     runbook_candidate: true, procedure_kind: "prompt", completed_gates: [] });
-  const revokedRunbook = await app.handleAsync({ method: "POST", path: "/api/workbench/experience/runbooks/revoke", token: "secret",
-    origin: "http://127.0.0.1:4173", body: JSON.stringify({ procedure_id: "runbook-to-revoke", expected_version: 1, reason: "not_reusable" }) });
+  const revoke = (decision: JsonObject) => app.handleAsync({ method: "POST", path: "/api/workbench/experience/runbooks/revoke", token: "secret",
+    origin: "http://127.0.0.1:4173", body: JSON.stringify({ procedure_id: "runbook-to-revoke", expected_version: 1, reason: "not_reusable", ...decision }) });
+  assert.equal((await revoke({})).status, 422);
+  assert.equal(f.store.get('experience_procedure','runbook-to-revoke').lifecycle,'candidate');
+  const revokedRunbook = await revoke({scope:'global:global',decision:'revoke_global_insight'});
   assert.equal(revokedRunbook.status, 200);
   assert.equal(JSON.parse(revokedRunbook.body).revoked, true);
   const exportRejected = await app.handleAsync({ method: "POST", path: "/api/workbench/experience/procedures/export", token: "secret",
@@ -1513,18 +1516,28 @@ test("Workbench retires a live ledger memory only with a version and a named act
   assert.equal(history.find((item) => item.id === "live-1")?.transitioned_by, "user:alex");
 });
 
+function approveLocation(f: Awaited<ReturnType<typeof fixture>>, call: (method:string,path:string,body:unknown)=>{status:number}, id:string) {
+  assert.equal(call('POST','/api/workbench/notes/locations/promote',{id}).status,422);
+  assert.equal(f.service.craftNotesQualificationRun({limit:10}).qualified,1);
+  const candidate=f.store.get('craft_note',id);
+  assert.equal(candidate.status,'candidate');
+  assert.equal(call('POST',`/api/workbench/notes/${id}/confirm`,{expected_version:candidate.version}).status,200);
+  assert.equal(call('POST','/api/workbench/notes/locations/promote',{id}).status,200);
+}
+
 test("Workbench serves Craft Notes locations over HTTP: record, promote, resolve and list", async () => {
   const f = await fixture();
   const app = new WorkbenchWebApp(f.service, "secret", "http://localhost");
   const call = (method: string, path: string, body?: unknown) => app.handle({ method, path, token: "secret", body: body === undefined ? undefined : JSON.stringify(body) });
+  assert.equal(call('POST','/api/workbench/notes/devices',{id:'local',note:'本地开发设备'}).status,201);
   // First touch only observes.
   const projectPath = path.resolve("billing");
   const rec = JSON.parse(call("POST", "/api/workbench/notes/locations/record", { path: projectPath, description: "billing service root" }).body);
   assert.equal(rec.status, "observed");
   // Resolve by description returns nothing while observed.
   assert.equal(JSON.parse(call("GET", "/api/workbench/notes/locations/resolve?description=billing%20service").body).results.length, 0);
-  // Promote, then resolve returns the path.
-  call("POST", "/api/workbench/notes/locations/promote", { id: rec.id });
+  // A worker qualifies the candidate; only explicit confirmation can make it eligible.
+  approveLocation(f,call,rec.id);
   const resolved = JSON.parse(call("GET", "/api/workbench/notes/locations/resolve?description=billing%20service").body);
   assert.equal(resolved.results.length, 1);
   assert.equal(resolved.results[0].path, projectPath);
@@ -1807,9 +1820,10 @@ test("Workbench serves directory-semantics withdrawal and relocation as attribut
   const directory = await mkdtemp(path.join(tmpdir(), "craft-fdd-route-"));
   let next = "";
   try {
+    assert.equal(call('POST','/api/workbench/notes/devices',{id:'local',note:'本地开发设备'}).status,201);
     const recorded = JSON.parse(call("POST", "/api/workbench/notes/locations/record",
       { path: directory, description: "billing service root" }).body);
-    call("POST", "/api/workbench/notes/locations/promote", { id: recorded.id });
+    approveLocation(f,call,recorded.id);
     assert.equal(JSON.parse(call("GET", "/api/workbench/notes/locations/resolve?description=billing%20service").body).results.length, 1);
     // Withdrawal is attributed and reversible only by an explicit promote.
     assert.equal(call("POST", "/api/workbench/notes/locations/revoke", { id: recorded.id, reason: "moved" }).status, 422);
@@ -1851,7 +1865,12 @@ test("Workbench Craft Notes routes require auth and expose onboarding, candidate
     assert.equal(JSON.parse(call("GET", "/api/workbench/notes/candidates?device_id=notes-device").body).items.length, 1);
     assert.equal(call("POST", `/api/workbench/notes/${candidate.id}/confirm`, { note: "核心服务源码" }).status, 422);
     assert.equal(call("POST", `/api/workbench/notes/${candidate.id}/confirm`, { expected_version: candidate.version + 1 }).status, 422);
-    const confirmedResponse = call("POST", `/api/workbench/notes/${candidate.id}/confirm`, { expected_version: candidate.version, note: "核心服务源码" });
+    assert.equal(call('POST', `/api/workbench/notes/${candidate.id}/confirm`, { expected_version:candidate.version }).status,422);
+    assert.equal(f.service.craftNotesQualificationRun({ limit:10 }).qualified,1);
+    const qualified=f.store.get('craft_note',candidate.id);
+    assert.equal(qualified.status,'candidate');
+    assert.equal(call('POST', `/api/workbench/notes/${candidate.id}/confirm`, { expected_version:candidate.version }).status,422);
+    const confirmedResponse = call("POST", `/api/workbench/notes/${candidate.id}/confirm`, { expected_version: qualified.version, note: "核心服务源码" });
     assert.equal(confirmedResponse.status, 200);
     const confirmed = JSON.parse(confirmedResponse.body);
     assert.equal(JSON.parse(call("POST", "/api/workbench/notes/resolve", {

@@ -3,7 +3,16 @@
 Status: current
 Last verified: 2026-12-06
 
-Craft 是一个把任务、能力、执行事实和评测闭环连接起来的受控工作运行时。这里定义跨产品、MCP 和实现都使用的词；具体接口、版本和实现细节放在 `docs/`。
+Craft CLI 在终端执行任务。Craft Workbench 管理多件工作以及需要人决定的事。两者可以单独使用。下面的词用于说明一件工作由谁接手、做到了哪一步、还有什么没有验证。
+
+**主协调者**：对同一项工作安排下一步、合并待决定事项的一方。独立使用时由 **Craft CLI** 承担；从工作台发起时由 **Workbench** 承担，执行端只负责收到的任务。
+_Avoid_: 每个执行端都派发下一轮复核
+
+**Craft CLI**：有自己的模型配置、工具和会话的终端 **Agent**。它也可以作为 **Workbench** 可选的执行端。
+_Avoid_: 工作台的必装后台、模型转发器
+
+**人工投入时间**：人为了交代目标、作出决定、核对结果和返工实际投入的时间。未观测到的部分记未知。
+_Avoid_: 程序运行时长、窗口打开时长、打断轮次
 
 **本文是权威词表。** `GLOSSARY.md` 是英文补充与历史术语表；两者冲突时以本文为准。概念到仓库/代码的映射见 `docs/domain/concepts.md`。
 
@@ -232,10 +241,10 @@ _Avoid_: 数据库备份、自动同步、跨租户复制
 
 ## 执行与交付
 
-**Workbench**：供人查看任务事实、作出批准与接管工作的人机协作界面。它不是执行授权的事实源。
+**Workbench**：管理多个工作目标、执行轮次、工具交接和待决定事项的桌面工作台。它不代替执行端保管原生会话，也不因换端而授予新权限。
 _Avoid_: Desktop、Host、第二套 Runtime
 
-**Workbench Mode Projection**：同一 Runtime 上的产品入口投影，当前由“领航员 / 控制台 / 工作台”三个稳定 key（`pilot` / `control` / `workshop`）承载。模式只改变导航、页面重心与默认落点，不创建第二套 Task、Approval、Evidence 或 Session；切换模式不中断任务，也不改变执行事实。
+**Workbench Mode Projection**：早期把同一份运行记录呈现为领航员、控制台和工作台的三种视图。现行工作台只有一个主要入口。打开视图不会开始执行、重复提交或改变权限。
 _Avoid_: 三套 Agent、三套 Store、按模式复制权限
 
 **Pilot Orchestration**：领航对一次用户目标的受控编排。`Mainer` 用确定性程序整理、去重、合并并形成普通 Task；`Router` 依据用户选择、默认执行器与本机可用执行器确定唯一 Worker；`Worker` 复用现有 Host/Session 执行；`Reviewer` 以确定性规则检查任务完整性、路由覆盖、工作区绑定和人工待办。模型只在输入确有歧义或需要作业时参与，且不拥有路由、审批或放行权。
@@ -322,7 +331,7 @@ _Avoid_: 自动安装、自动信任
 **Graph Compilation**：将 Graph 静态校验、循环/重试/补偿分析后降低为 Verified Work Loop 的 Plan。Graph 不拥有 Runtime、权限或 Host 调用权。
 _Avoid_: 第二套 Graph 执行器
 
-**Workbench Command**：带 `command_id`、`task_id`、`expected_version`、`actor`、`decision` 和 `reason_digest` 的人机协作命令。Workbench 只调用 Craft Service，不直接写 Store。
+**Workbench Command**：旧 Web 工作台提交给 Craft Service 的协作命令，包含 `command_id`、`task_id`、`expected_version`、`actor`、`decision` 和 `reason_digest`。独立工作台管理自己的任务记录，不能用这条命令覆盖执行端的会话。
 _Avoid_: UI 私写状态、无版本覆盖
 
 ## 评测与演进

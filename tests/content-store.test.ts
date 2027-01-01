@@ -11,7 +11,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { CraftStore } from "../core/infrastructure/store.ts";
-import { craftPaths, projectStorageDirectory, sessionStorageDirectory } from "../core/infrastructure/paths.ts";
+import { craftPaths, projectStorageDirectory, projectStorageIdentity, sessionStorageDirectory } from "../core/infrastructure/paths.ts";
 import { contentReference, contentTitle, MarkdownContentStore } from "../core/infrastructure/content-store.ts";
 import { CraftService } from "../core/application/craft-service.ts";
 import { ContentMigrationKernel } from "../core/content-migration.ts";
@@ -26,6 +26,13 @@ async function fixture() {
   const paths = craftPaths(root);
   const store = await new CraftStore(paths).open();
   return { root, paths, store, service: new CraftService(store) };
+}
+
+function privateMemoryScope(service: CraftService) {
+  const scope = { kind: "user", id: "local" };
+  service.serviceEnvironment = { CRAFT_USER_MEMORY_SCOPE_ID: scope.id };
+  return { scope_kind: scope.kind, scope_id: scope.id, scope_envelope: { applicability: scope, custody: scope,
+    audience: { mode: "private", principal_ids: [scope.id] }, purpose: "episode", retention: "long_term" } };
 }
 
 function digest(value: string): string { return `sha256:${createHash("sha256").update(JSON.stringify(value), "utf8").digest("hex")}`; }
@@ -375,10 +382,17 @@ test("legacy project Experience reads traverse nested folders and reject missing
     await linkDirectory(dirname(legacyDirectory), linked);
     assert.throws(() => storeInternals.legacyProjectContentDirectory(projectRoot, "experience", linked, false), /regular files and directories/u);
     assert.throws(() => projectExperienceContentDirectory(f.store, scope, { reference_path: linked }), /regular files and directories/u);
+    // The checkout's .craft_data is now canonical. Exercise the compatibility
+    // reader against the former data-root layout, keeping its own link check.
+    const former = join(f.paths.root, "projects", projectStorageIdentity(projectRoot).directory_name, "experience", "md");
+    const nested = join(former, "workflows", "deep", "nested");
+    await mkdir(nested, { recursive: true });
+    const formerLink = join(nested, "linked.v1.md");
+    await linkDirectory(dirname(nested), formerLink);
     f.store.contentStore.setProjectExperienceDirectoryResolver((_scope, options) => options.reference_path
-      ? join(projectRoot, ".craft_data", "experience", "md")
-      : join(projectStorageDirectory(f.paths, projectRoot), "experience", "md"));
-    assert.throws(() => f.store.contentStore.readCompatSync({ ...current, path: linked }, scope), /regular files and directories/u);
+      ? former : join(projectStorageDirectory(f.paths, projectRoot), "experience", "md"));
+    assert.equal(f.store.contentStore.isCanonicalRef({ ...current, path: formerLink }), false);
+    assert.throws(() => f.store.contentStore.readCompatSync({ ...current, path: formerLink }, scope), /regular files and directories/u);
     const parentPath = join(projectRoot, ".craft_data"), originalLstat = fs.lstatSync;
     (fs as unknown as { lstatSync: typeof fs.lstatSync }).lstatSync = ((path: Parameters<typeof fs.lstatSync>[0], ...args: Parameters<typeof fs.lstatSync>[1][]) => {
       if (String(path) === parentPath) throw Object.assign(new Error("legacy path stat failed"), { code: "EIO" });
@@ -628,7 +642,7 @@ test("knowledge and memory writes persist body in Markdown and only a reference 
   const claimPath = String((claim.content_ref as Record<string, unknown>).path);
   assert.equal((await readFile(claimPath, "utf8")).includes("A durable fact"), true);
   const source = f.service.knowledgeSourceRegister({ source_id: "source-1", kind: "custom", label: "test", scope_kind: "user", scope_id: "local", locator: "test://source", content_digest: "source:v1" }).source as Record<string, unknown>;
-  const memory = f.service.memoryLedgerRemember({ source_id: source.id, kind: "episodic", scope_kind: "user", scope_id: "local", content: "A durable memory" }).memory as Record<string, unknown>;
+  const memory = f.service.memoryLedgerRemember({ source_id: source.id, kind: "episodic", ...privateMemoryScope(f.service), content: "A durable memory" }).memory as Record<string, unknown>;
   assert.equal("content" in memory, false);
   assert.equal((memory.content_ref as Record<string, unknown>).format, "markdown");
   const memoryPath = String((memory.content_ref as Record<string, unknown>).path);
@@ -977,11 +991,14 @@ test("legacy consolidation memories also use Markdown references", async () => {
 test("knowledge memory runtime fails closed when a referenced body disappears", async () => {
   const f = await fixture();
   const source = f.service.knowledgeSourceRegister({ source_id: "source-runtime", kind: "custom", label: "runtime", scope_kind: "user", scope_id: "local", locator: "test://runtime", content_digest: "v1" }).source as Record<string, unknown>;
-  const memory = f.service.memoryLedgerRemember({ memory_id: "runtime-memory", source_id: source.id, kind: "episodic", scope_kind: "user", scope_id: "local", content: "body" }).memory as Record<string, unknown>;
+  const owner = privateMemoryScope(f.service);
+  const memory = f.service.memoryLedgerRemember({ memory_id: "runtime-memory", source_id: source.id, kind: "episodic", ...owner, content: "body" }).memory as Record<string, unknown>;
+  const read = (memory_id: string) => f.service.memoryLedgerGet({ memory_id, scope_kind: owner.scope_kind, scope_id: owner.scope_id });
+  assert.equal((read("runtime-memory").memory as Record<string, unknown>).content, "body");
   await unlink(String((memory.content_ref as Record<string, unknown>).path));
-  assert.throws(() => f.service.memoryLedger.get({ memory_id: "runtime-memory" }), /ENOENT|no such file|body/);
-  f.store.create("memory_ledger", "missing-ref", { scope: { kind: "user", id: "local" }, source_id: source.id, status: "active" });
-  assert.throws(() => f.service.memoryLedger.get({ memory_id: "missing-ref" }), /reference is missing/);
+  assert.throws(() => read("runtime-memory"), /ENOENT|no such file|body/);
+  f.store.create("memory_ledger", "missing-ref", { scope: owner.scope_envelope.applicability, scope_envelope: owner.scope_envelope, source_id: source.id, status: "active" });
+  assert.throws(() => read("missing-ref"), /reference is missing/);
   await f.store.close();
 });
 

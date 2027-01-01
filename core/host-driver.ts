@@ -10,6 +10,13 @@ export interface HostExecutionRequest { executable: string; argv: string[]; cwd:
 export interface HostExecutionResult { exitCode: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string; timedOut: boolean; cancelled?: boolean; outputLimited: boolean }
 export type HostExecutor = (request: HostExecutionRequest) => Promise<HostExecutionResult>;
 
+export interface HostExecutionOptions {
+  signal?: AbortSignal;
+  observe?: HostOutputObserver;
+  /** One live response for the caller. Stored receipts may retain only an excerpt. */
+  onFinalMessage?: (message: string) => void;
+}
+
 export interface HostDriver {
   readonly host: string;
   /**
@@ -19,7 +26,7 @@ export interface HostDriver {
    */
   readonly dispatchKind: string;
   prepare(args: JsonObject): JsonObject;
-  execute(args: JsonObject, options?: { signal?: AbortSignal; observe?: HostOutputObserver }): Promise<JsonObject>;
+  execute(args: JsonObject, options?: HostExecutionOptions): Promise<JsonObject>;
 }
 
 

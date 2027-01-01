@@ -140,6 +140,25 @@ test("owned standalone CLI runs its provider fixture in the Runtime catalog", as
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test('CLI requires the requested owner and an explicit project for project checkpoint backups', async () => {
+  const root = mkdtempSync(join(tmpdir(),'project-backup-'));
+  const data = join(root,'store'), output = join(root,'archive');
+  try {
+    const runtime = await openCapabilityService('runtime',{CRAFT_DATA_DIR:data});
+    try { runtime.service.workspaceOpen({workspace_id:'docs',name:'Docs',root_path:root,include_paths:['absent.md']});
+      runtime.service.workspaceCheckpoint({workspace_id:'docs',checkpoint_id:'empty',label:'before'}); }
+    finally { runtime.close(); }
+    const args = ['storage-backup','--output',output];
+    assert.notEqual(cli(data,[...args,'--snapshot-project',root]).status,0);
+    assert.notEqual(cli(data,[...args,'--snapshot-project',root],'memory').status,0);
+    assert.notEqual(cli(data,[...args,'--snapshot-project'],'runtime').status,0);
+    assert.notEqual(cli(data,['storage-restore','--backup',data,'--output',output,'--snapshot-project',root],'runtime').status,0);
+    const result=cli(data,[...args,'--snapshot-project',root],'runtime');
+    assert.equal(result.status,0,result.stderr);
+    assert.equal(JSON.parse(result.stdout).owner,'runtime');
+  } finally { rmSync(root,{recursive:true,force:true}); }
+});
+
 test("CLI storage restore reports owner archives that require external-owner revalidation", async () => {
   const { backupOwnerStorage } = await import("../core/storage-backup.ts");
   const root = mkdtempSync(join(tmpdir(), "craft-cli-owner-reference-")), source = join(root, "source");

@@ -40,7 +40,10 @@ export function verifiedWorkspaceRoot(workspace: JsonObject): string {
     if (canonicalRootPath(realpathSync(root)) !== canonicalRootPath(root)) throw new Error("workspace root has no identity anchor; reconciliation is required");
     return root;
   }
-  if (canonicalRootPath(realpathSync(root)) !== canonicalRootPath(anchor)) {
+  // Windows TEMP may use an 8.3 alias. Older sync anchors keep it, while fs.promises.realpath expands it.
+  // Resolve only the current root: re-resolving the saved anchor would accept a redirected directory.
+  if (canonicalRootPath(realpathSync(root)) !== canonicalRootPath(anchor)
+      && canonicalRootPath(realpathSync.native(root)) !== canonicalRootPath(anchor)) {
     throw new Error("workspace root changed; identity reconciliation is required");
   }
   return anchor;
@@ -78,6 +81,8 @@ export function workspacePathNoLinks(root: string, path: string): string {
     try { info = lstatSync(current); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") break; throw error; }
     if (info.isSymbolicLink()) throw new Error(`workspace path is unsafe: symbolic links are not allowed: ${path}`);
+    // Windows can report ENOENT instead of ENOTDIR for a child of an ordinary file.
+    if (current !== target && !info.isDirectory()) throw new Error(`ENOTDIR: workspace path has a non-directory parent: ${path}`);
   }
   return target;
 }

@@ -1,21 +1,27 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import test from "node:test";
+import { contextVerifiedEvidenceId } from "craft-common-base/context-feedback";
 import { openMcpRuntime } from "../core/interfaces/mcp/runtime.ts";
 import { CraftService } from "../core/application/craft-service.ts";
+import { LocalSupervisor } from "../core/interfaces/supervisor.ts";
+import { craftPaths } from "../core/infrastructure/paths.ts";
 import { WorkbenchEvaluations } from "../core/workbench-evaluations.ts";
-import { reconcileCodexSessionTaskEvidence, resolveCodexHostEvidenceArchive, resolveCodexHostEvidenceRecord, runCodexSessionCollectionOnce } from "../core/codex-session-archive.ts";
+import { reconcileCodexSessionTaskEvidence, registerVolatileLearningState, resolveCodexHostEvidenceArchive, resolveCodexHostEvidenceRecord, runCodexSessionCollectionOnce } from "../core/codex-session-archive.ts";
 import type { JsonObject } from "../core/infrastructure/store.ts";
 
 const delay = (milliseconds: number) => new Promise(resolveDelay => setTimeout(resolveDelay, milliseconds));
 
-test("a controlled passing report writes task evidence; a failed report creates no successful learning record", { timeout: 30_000 }, async () => {
+// Ten sequential subprocesses each have a 15 s execution limit. Allow time for supervisor and evidence I/O.
+const evaluationSeconds = 15;
+test("a controlled passing report writes task evidence; a failed report creates no successful learning record", { timeout: 10 * evaluationSeconds * 1000 + 30_000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), "craft-learning-eval-finalize-"));
   const codexHome = await mkdtemp(join(tmpdir(), "craft-learning-eval-codex-"));
-  const project = await mkdtemp(join(tmpdir(), "craft-learning-eval-project-"));
+  // Git uses the long path even when Windows TEMP uses an 8.3 alias.
+  const project = await realpath(await mkdtemp(join(tmpdir(), "craft-learning-eval-project-")));
   execFileSync("git", ["init", "--quiet", project]);
   const sessions = join(codexHome, "sessions", "2026", "11"), sessionFile = join(sessions, "session.jsonl");
   await mkdir(sessions, { recursive: true });
@@ -31,7 +37,9 @@ test("a controlled passing report writes task evidence; a failed report creates 
   const suite = join(root, "suite.json"), subject = join(root, "subject.json"), evalRuntime = join(root, "runtime.json");
   await writeFile(subject, JSON.stringify({ kind: "software", id: "learning-subject", version: "1" }));
   await writeFile(evalRuntime, JSON.stringify(Object.fromEntries(["environment_digest", "budget_digest", "host_digest", "model_digest", "tools_digest"].map(key => [key, "fixed"]))) );
+  const supervisor = new LocalSupervisor(service, craftPaths(root));
   try {
+    await supervisor.start();
     const sessionId = "learning-evaluation-session", turnId = "learning-evaluation-turn";
     const context = await service.contextOpen({ project_root: project, query: "修复模块并运行验证", include_codebase: false,
       task_id: "learning-task", session_id: sessionId, turn_id: turnId, session_host: "codex", members: ["experience"], max_tokens: 5000 });
@@ -45,6 +53,10 @@ test("a controlled passing report writes task evidence; a failed report creates 
       scenario_definition: { summary: "Run a controlled task evaluation", applies_when: "A completed task has a reproducible held-out test", excludes: "Unverified or diagnostic-only work" } });
     const hostEvidence = hostCompletion.evidence as JsonObject;
     assert.equal(hostEvidence.source_type, "host_completion_signal");
+    const hostSignals = () => experienceOwner.store.list("evidence", 20,
+      item => (item.metadata as JsonObject | undefined)?.provenance === "host_completion_signal");
+    const originalSignals = hostSignals();
+    assert.deepEqual(originalSignals.map(item => item.id).sort(), [hostEvidence.id, contextVerifiedEvidenceId(receiptId)].sort());
     assert.equal(((hostCompletion.observation as JsonObject).scenario_signature as JsonObject).scenario_key, "engineering.controlled-evaluation");
     const line = (type: string, payload: JsonObject) => JSON.stringify({ type, payload });
     await writeFile(sessionFile, [
@@ -57,6 +69,7 @@ test("a controlled passing report writes task evidence; a failed report creates 
       line("event_msg", { type: "task_complete", turn_id: turnId, completed_at: "2026-11-24T00:01:00.000Z" }),
     ].join("\n") + "\n");
     const archiveOptions = { sessions_root: join(codexHome, "sessions"), state_file: join(root, "runtime", "codex-session-collection.json") };
+    registerVolatileLearningState(archiveOptions.state_file, hostEnv);
     await runCodexSessionCollectionOnce(archiveOptions, hostEnv);
     const metadata = hostEvidence.metadata as JsonObject;
     const archived = await reconcileCodexSessionTaskEvidence([{ evidence_id: String(hostEvidence.id), session_id: sessionId, turn_id: turnId,
@@ -75,10 +88,14 @@ test("a controlled passing report writes task evidence; a failed report creates 
 
     const run = async (operationId: string, command: string) => {
       await writeFile(suite, JSON.stringify({ schema: "craft-eval.eval.v1", suite_id: operationId, subject_kind: "software", partition: "held_out", sanitized: true, approved_by: "fixture-reviewer",
-        cases: [{ id: "one", argv: [process.execPath, "-e", command], timeout_s: 15,
+        cases: [{ id: "one", argv: [process.execPath, "-e", command], timeout_s: evaluationSeconds,
           checks: [{ id: "exit", kind: "exit_code", equals: 0 }] }] }));
       const record = await evaluations.submit({ suite, subject, runtime: evalRuntime, workspace: project, operation_id: operationId, learning_binding: binding });
-      for (let attempt = 0; attempt < 200 && ["starting", "running", "cancelling"].includes(String(evaluations.get(String(record.id)).state)); attempt += 1) await delay(25);
+      const until = Date.now() + evaluationSeconds * 1000 + 2000;
+      while (["starting", "running", "cancelling"].includes(String(evaluations.get(String(record.id)).state))) {
+        assert.ok(Date.now() < until, `No terminal state for ${operationId}`);
+        await delay(25);
+      }
       return evaluations.get(String(record.id));
     };
 
@@ -95,7 +112,7 @@ test("a controlled passing report writes task evidence; a failed report creates 
     assert.equal(typeof finalized.evaluation_report_digest, "string");
     assert.equal(typeof finalized.evaluation_evidence_id, "string");
     assert.equal(experienceOwner.store.list("workflow_evolution_observation", 10).length, 1);
-    assert.equal(experienceOwner.store.list("evidence", 20, item => (item.metadata as JsonObject | undefined)?.provenance === "host_completion_signal").length, 1);
+    assert.deepEqual(hostSignals(), originalSignals);
     const evaluationEvidence = experienceOwner.store.get("evidence", String(finalized.evaluation_evidence_id));
     assert.equal(evaluationEvidence.source_type, "program");
     assert.equal((evaluationEvidence.metadata as JsonObject).report_digest, finalized.evaluation_report_digest);
@@ -132,7 +149,7 @@ test("a controlled passing report writes task evidence; a failed report creates 
       "a link race must not rewrite persisted evaluation Evidence");
     const withoutEvaluation = experienceOwner.workflowEvolutionObserve({ observation_id: "observation-without-evaluation-link",
       scenario_key: "unclassified:without-evaluation", source_kind: "host:codex", source_id: "another-task", source_session_id: "another-session",
-      source_digest: "another-terminal-digest", outcome: "passed", scope: "project:example", evidence_ids: [String(hostEvidence.id)],
+      source_digest: "another-terminal-digest", outcome: "passed", scope: metadata.project_scope_id, evidence_ids: [String(hostEvidence.id)],
       sanitized: true, content_stored: false });
     experienceOwner.store.create("workflow_evolution_request", "request-without-controlled-evaluation", {
       observation_refs: [{ id: (withoutEvaluation.observation as JsonObject).id, version: (withoutEvaluation.observation as JsonObject).version }] });
@@ -166,7 +183,7 @@ test("a controlled passing report writes task evidence; a failed report creates 
     const rejected = (rejectedCall?.result as JsonObject).structuredContent as JsonObject;
     assert.deepEqual({ status: rejected.status, observation_created: rejected.observation_created }, { status: "rejected", observation_created: false });
     assert.equal(experienceOwner.store.list("workflow_evolution_observation", 10).length, observationCountBeforeRejectedRuns);
-    assert.equal(experienceOwner.store.list("evidence", 20, item => (item.metadata as JsonObject | undefined)?.provenance === "host_completion_signal").length, 1);
+    assert.deepEqual(hostSignals(), originalSignals);
     assert.equal(experienceOwner.store.list("experience_learning_evaluation_link", 10).length, 1);
     const evidenceConflictRun = await run("learning-evidence-conflict", "process.exit(0)");
     const conflictingEvidenceId = `evidence_workbench_${String(evidenceConflictRun.id).slice(-32)}`;
@@ -206,7 +223,7 @@ test("a controlled passing report writes task evidence; a failed report creates 
       assert.equal((changedCall?.result as JsonObject).isError, true);
     } finally { WorkbenchEvaluations.prototype.report = originalReport; }
     assert.equal(experienceOwner.store.list("workflow_evolution_observation", 10).length, observationCountBeforeRejectedRuns);
-    assert.equal(experienceOwner.store.list("evidence", 20, item => (item.metadata as JsonObject | undefined)?.provenance === "host_completion_signal").length, 1);
+    assert.deepEqual(hostSignals(), originalSignals);
     assert.equal(experienceOwner.store.list("experience_learning_evaluation_link", 10).length, 1);
     const ambiguousTaskId = String(binding.task_id);
     for (const suffix of ["one", "two"]) experienceOwner.store.create("workflow_evolution_observation", `ambiguous-host-observation-${suffix}`, {
@@ -301,6 +318,7 @@ test("a controlled passing report writes task evidence; a failed report creates 
     finally { experienceOwner.store.list = originalList; }
   } finally {
     await evaluations.close();
+    await supervisor.close();
     runtime.close();
     await rm(root, { recursive: true, force: true });
     await rm(codexHome, { recursive: true, force: true });

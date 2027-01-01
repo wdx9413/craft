@@ -3,6 +3,8 @@ import { contentReference } from "craft-common-store-local/content-store";
 import { catalogOwner, ensureOwnedLayoutFence, ownedCatalogFile, STORAGE_OWNERS, type StorageOwner } from "./infrastructure/owned-catalog.ts";
 import { procedureDefinitionReference } from "./owner-history-archive.ts";
 import { rebaseOwnedHistory } from "./owner-history-rebase.ts";
+import { craftPaths, existingProjectStorageDirectory } from './infrastructure/paths.ts';
+import { verifiedWorkspaceRoot, workspacePathNoLinks } from './workspace.ts';
 import { createHash } from "node:crypto";
 import { createReadStream, realpathSync, lstatSync, readFileSync } from "node:fs";
 import { copyFile, link, lstat, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
@@ -19,7 +21,7 @@ function authorityPath(value: string): string {
 
 export type Entry = { path: string; bytes: number; digest: string; kind: "sqlite" | "file" };
 type ExternalReference = { owner: string; storage_kind: "content" | "definition"; record_id: string; version: number; digest: string; scope?: string };
-export type Manifest = { schema: "craft.storage-backup.v1"; source_root: string; entries: Entry[]; owner?: StorageOwner; external_references?: ExternalReference[]; relocation?: ReturnType<typeof rebaseOwnedHistory> };
+export type Manifest = { schema: "craft.storage-backup.v1"; source_root: string; entries: Entry[]; owner?: StorageOwner; external_references?: ExternalReference[]; local_checkpoints?: string[]; relocation?: ReturnType<typeof rebaseOwnedHistory> };
 const MANIFEST = "craft-storage-backup.json";
 const MANIFEST_PAGE_ITEMS = 1000;
 const MANIFEST_PAGE_BYTES = 1024 * 1024;
@@ -122,9 +124,12 @@ async function files(root: string, directory = root): Promise<string[]> {
   }
   return result;
 }
+// A checkpoint contains opaque workspace bytes, even for names like app.db and app.db-wal.
+const snapshotFile = /^projects\/[^/]+\/codebase\/snapshots\//u;
+const databaseFile = (path: string) => /\.(db|sqlite|sqlite3)$/iu.test(path) && !snapshotFile.test(path);
 function dataFiles(paths: string[]): string[] {
   const names = new Set(paths);
-  return paths.filter(path => !["-wal", "-shm", "-journal"].some(suffix => path.endsWith(suffix) && names.has(path.slice(0, -suffix.length))));
+  return paths.filter(path => snapshotFile.test(path) || !["-wal", "-shm", "-journal"].some(suffix => path.endsWith(suffix) && names.has(path.slice(0, -suffix.length))));
 }
 async function targetPath(source: string, output: string): Promise<string> {
   if (!isAbsolute(output)) throw new Error("Backup output must be absolute");
@@ -140,16 +145,59 @@ async function checkDatabase(path: string): Promise<void> {
 }
 
 /** Preserve one owner's entire catalog plus every typed authoritative body reference. */
-export async function backupOwnerStorage(dataRoot: string, owner: StorageOwner, output: string): Promise<Manifest> {
+export async function backupOwnerStorage(dataRoot: string, owner: StorageOwner, output: string, projects: string[] = []): Promise<Manifest> {
   if (!STORAGE_OWNERS.includes(owner)) throw new Error("Unknown storage owner");
-  return backupData(dataRoot, output, owner);
+  if (projects.length && !['runtime','codebase'].includes(owner)) throw new Error('Only Runtime or Codebase can retain checkpoints');
+  const roots = new Set<string>();
+  for (const project of projects) {
+    if (!isAbsolute(project)) throw new Error('--snapshot-project requires an absolute project path');
+    const directory = existingProjectStorageDirectory(craftPaths(dataRoot), project);
+    if (!directory) throw new Error('Project storage mapping is missing');
+    roots.add(directory);
+  }
+  return backupData(dataRoot, output, owner, roots);
 }
+
+// Archive paths are derived locally. A restored manifest never supplies a destination or asks us to reopen a project.
+function checkpointName(source: string) {
+  const match = /[\\/]\.craft_data[\\/]codebase[\\/]snapshots[\\/]([\w-]+)[\\/]([\w-]+)$/u.exec(source);
+  if (!match || !isAbsolute(source) || resolve(source) !== source) throw new Error('Checkpoint backup authority must remain in its managed snapshots directory');
+  return `projects/${createHash('sha256').update(source).digest('hex')}/codebase/snapshots/${match[1]}/${match[2]}`;
+}
+
+function centralCheckpoint(root: string, snapshot: string) {
+  const name = relative(root, snapshot).split(sep).join('/');
+  if (!/^projects\/[^/]+\/codebase\/snapshots\/[\w-]+\/[\w-]+$/u.test(name) || join(root,name) !== snapshot) {
+    throw new Error('Invalid checkpoint manifest: expected a managed snapshots directory');
+  }
+  return name;
+}
+
+// Only the checkpoint record, not a directory listing or the archive header, defines its files.
+function* checkpointEntries(prefix: string, id: string, payload: Record<string,unknown>): Generator<Entry> {
+  const [, , , , workspace, checkpoint] = prefix.split('/');
+  const entries = payload.entries === undefined ? [] : payload.entries;
+  if (checkpoint !== id || payload.workspace_id !== undefined && workspace !== payload.workspace_id || !Array.isArray(entries)) throw new Error('Checkpoint identity mismatch');
+  const names = new Set<string>();
+  for (const item of entries) {
+    if (typeof item.path !== 'string' || item.path.includes(':')) throw new Error('Unsafe checkpoint filename');
+    const entry: Entry = {path:`${prefix}/${item.path}`,kind:'file',bytes:item.size_bytes,digest:item.digest};
+    safeEntry(entry);
+    if (names.has(entry.path)) throw new Error('Checkpoint archive path conflict');
+    names.add(entry.path);
+    yield entry;
+  }
+}
+
+type ProjectFile = { source: string; digest: string; bytes: number };
 
 export async function backupStorage(dataRoot: string, output: string): Promise<Manifest> {
   return backupData(dataRoot, output);
 }
 
-async function ownerInventory(root: string, owner: StorageOwner, initial: string[]): Promise<{ paths: string[]; external_references: ExternalReference[] }> {
+function ownerInventory(root: string, logicalRoot: string, owner: StorageOwner | undefined, initial: string[], projects: Set<string>) {
+  const local = new Map<string, ProjectFile>(), checkpoints = new Set<string>();
+  if (!owner) return {paths:initial,external_references:[],local,checkpoints};
   if (catalogOwner(join(root, owner)) !== owner) throw new Error("Owner backup requires its matching catalog marker");
   if (!initial.includes(`${owner}/publication.db`)) throw new Error("Owner backup publication catalog is missing");
   const external = new Map<string, ExternalReference>();
@@ -164,20 +212,33 @@ async function ownerInventory(root: string, owner: StorageOwner, initial: string
     const group = evaluationFiles.get(match[1]!) ?? [];
     group.push(name); evaluationFiles.set(match[1]!, group);
   }
-  const snapshotFiles = new Map<string, string[]>();
-  if (owner === "codebase" || owner === "runtime") for (const name of initial) {
-    const match = /^(projects\/[^/]+\/codebase\/snapshots\/[^/]+\/[^/]+)\//u.exec(name);
-    if (!match) continue;
-    const key = match[1]!;
-    const group = snapshotFiles.get(key) ?? []; group.push(name); snapshotFiles.set(key, group);
-  }
-  const checkpointAuthority = (payload: Record<string, unknown>): void => {
-    if (typeof payload.snapshot_root !== "string") return;
-    const path = authorityPath(payload.snapshot_root), name = relative(root, path).split(sep).join("/");
-    if (!inside(root, path) || !/^projects\/[^/]+\/codebase\/snapshots\/[^/]+\/[^/]+$/u.test(name)) throw new Error("Checkpoint backup authority must remain in its managed snapshots directory");
-    const referenced = snapshotFiles.get(name);
-    if (!referenced?.length && Array.isArray(payload.entries) && payload.entries.length) throw new Error("Checkpoint backup authoritative directory is missing");
-    for (const file of referenced ?? []) selected.add(file);
+  const checkpointAuthority = (payload: Record<string, unknown>, id: string, database: DatabaseSync): void => {
+    const snapshot = payload.snapshot_root;
+    if (typeof snapshot !== 'string') return;
+    const external = !inside(logicalRoot, snapshot);
+    const prefix = external ? checkpointName(snapshot) : centralCheckpoint(logicalRoot, snapshot);
+    const directory = external ? resolve(snapshot, '../../../..') : root;
+    if (external) {
+      if (!projects.has(directory)) throw new Error('Checkpoint requires explicit --snapshot-project authorization');
+      const workspace = payload.workspace_id;
+      if (typeof workspace !== 'string' || !Array.isArray(payload.entries) || !Number.isSafeInteger(payload.state_revision)) throw new Error('Checkpoint identity mismatch');
+      if (snapshot !== join(directory, 'codebase', 'snapshots', workspace, id)) throw new Error('Checkpoint identity mismatch');
+      const roots = new Set<string>();
+      for (const row of database.prepare("SELECT version,payload_json FROM records WHERE kind='workspace' AND id=?").iterate(workspace)) {
+        const binding = payloads.payload('workspace', workspace, Number(row.version), JSON.parse(String(row.payload_json)));
+        if (binding.state_revision === payload.state_revision) roots.add(verifiedWorkspaceRoot(binding));
+      }
+      if (roots.size !== 1 || !roots.has(dirname(directory))) throw new Error('Checkpoint workspace binding mismatch');
+      checkpoints.add(snapshot);
+    }
+    for (const {path,digest,bytes} of checkpointEntries(prefix,id,payload)) {
+      const previous = local.get(path);
+      if (external && available.has(path) || previous && (previous.digest !== digest || previous.bytes !== bytes)) throw new Error('Checkpoint archive path conflict');
+      if (!external && !available.has(path)) throw new Error('Checkpoint backup authoritative directory is missing');
+      const input = workspacePathNoLinks(directory, external ? join(relative(directory,snapshot),path.slice(prefix.length+1)) : path);
+      local.set(path, {source:input,digest,bytes});
+      selected.add(path);
+    }
   };
 
   const evaluationAuthority = (payload: Record<string, unknown>): void => {
@@ -220,7 +281,7 @@ async function ownerInventory(root: string, owner: StorageOwner, initial: string
           const payload = payloads.payload(String(row.kind), String(row.id), Number(row.version), JSON.parse(String(row.payload_json)));
           visit(payload);
           if (owner === "eval" && row.kind === "workbench_evaluation") evaluationAuthority(payload);
-          if ((owner === "codebase" || owner === "runtime") && row.kind === "workspace_checkpoint") checkpointAuthority(payload);
+          if ((owner === "codebase" || owner === "runtime") && row.kind === "workspace_checkpoint") checkpointAuthority(payload, String(row.id), database);
         }
       }
       if (database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='events'").get()) {
@@ -228,11 +289,11 @@ async function ownerInventory(root: string, owner: StorageOwner, initial: string
       }
     } finally { database.close(); }
   }
-  return { paths: [...selected].sort(), external_references: [...external.values()] };
+  return { paths: [...selected].sort(), external_references: [...external.values()], local, checkpoints };
 }
 
 /** Maintenance operation: all discovered databases are writer-fenced before any copying. */
-async function backupData(dataRoot: string, output: string, owner?: StorageOwner): Promise<Manifest> {
+async function backupData(dataRoot: string, output: string, owner?: StorageOwner, projects = new Set<string>()): Promise<Manifest> {
   if ((await lstat(dataRoot)).isSymbolicLink()) throw new Error("Storage root must be a regular directory");
   const source = await realpath(dataRoot);
   const initial = dataFiles(await files(source));
@@ -240,19 +301,26 @@ async function backupData(dataRoot: string, output: string, owner?: StorageOwner
   const guards: DatabaseSync[] = [];
   let target: string | undefined;
   try {
-    for (const path of initial.filter(path => /\.(db|sqlite|sqlite3)$/iu.test(path))) {
+    for (const path of initial.filter(databaseFile)) {
       const db = new DatabaseSync(join(source, path));
       guards.push(db); db.exec("PRAGMA busy_timeout=0; BEGIN IMMEDIATE");
     }
-    const selection = owner ? await ownerInventory(source, owner, initial) : { paths: initial, external_references: [] };
+    // Match catalog locators against the logical root written to source_root, including Windows short paths.
+    const selection = ownerInventory(source, resolve(dataRoot), owner, initial, projects);
+    const {local, checkpoints} = selection;
     target = await targetPath(source, output);
     const destinationRoot = target;
     const copiedBodies = new Map<string, string>();
     const entries = async function* (): AsyncGenerator<Entry> {
       for (const path of selection.paths) {
-        const input = join(source, path), destination = join(destinationRoot, path);
+        const entry = local.get(path);
+        const input = entry?.source ?? join(source, path), destination = join(destinationRoot, path);
+        if (entry) {
+          const stat = await lstat(input);
+          if (!stat.isFile() || stat.size !== entry.bytes || await sha(input) !== entry.digest) throw new Error('Checkpoint snapshot content changed');
+        }
         await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
-        const kind = /\.(db|sqlite|sqlite3)$/iu.test(path) ? "sqlite" : "file";
+        const kind = databaseFile(path) ? "sqlite" : "file";
         if (kind === "sqlite") {
           const reader = new DatabaseSync(input, { readOnly: true });
           try { await backup(reader, destination); } finally { reader.close(); }
@@ -260,7 +328,7 @@ async function backupData(dataRoot: string, output: string, owner?: StorageOwner
           try { snapshot.exec("PRAGMA journal_mode=DELETE"); } finally { snapshot.close(); }
           await checkDatabase(destination);
         } else {
-          const before = await sha(input);
+          const before = entry?.digest ?? await sha(input);
           const previous = copiedBodies.get(before);
           if (previous) await link(previous, destination); else { await copyFile(input, destination); copiedBodies.set(before, destination); }
           if (before !== await sha(destination) || before !== await sha(input)) throw new Error("Storage file changed during backup");
@@ -268,9 +336,10 @@ async function backupData(dataRoot: string, output: string, owner?: StorageOwner
         yield { path, bytes: (await lstat(destination)).size, digest: await sha(destination), kind };
       }
     };
-    const manifest = await writeStorageBackupManifest(target, { schema: "craft.storage-backup.v1", source_root: resolve(dataRoot), ...(owner ? { owner, external_references: selection.external_references } : {}) }, entries());
+    const manifest = await writeStorageBackupManifest(target, { schema: 'craft.storage-backup.v1', source_root: resolve(dataRoot),
+      ...(owner ? { owner, external_references: selection.external_references } : {}), ...(checkpoints.size ? {local_checkpoints:[...checkpoints]} : {}) }, entries());
     if (JSON.stringify(initial) !== JSON.stringify(dataFiles(await files(source)))) throw new Error("Storage inventory changed during backup");
-    for (const entry of manifest.entries) if (entry.kind === "file" && await sha(join(source, entry.path)) !== entry.digest) throw new Error("Storage file changed during backup");
+    for (const entry of manifest.entries) if (entry.kind === 'file' && await sha(local.get(entry.path)?.source ?? join(source, entry.path)) !== entry.digest) throw new Error('Storage file changed during backup');
     return manifest;
   } catch (error) { if (target) await rm(target, { recursive: true, force: true }); throw error; }
   finally { for (const db of guards.reverse()) { try { db.exec("ROLLBACK"); } catch { /* BEGIN may have failed. */ } db.close(); } }
@@ -282,10 +351,32 @@ export async function restoreStorage(archiveRoot: string, output: string): Promi
   const manifest = await readStorageBackupManifest(source);
   if (manifest.external_references !== undefined && (!Array.isArray(manifest.external_references) || manifest.external_references.length > 100_000 || manifest.external_references.some(ref => !ref || !STORAGE_OWNERS.includes(ref.owner as StorageOwner) || !["content", "definition"].includes(ref.storage_kind) || typeof ref.record_id !== "string" || !Number.isSafeInteger(ref.version) || typeof ref.digest !== "string"))) throw new Error("Invalid backup external references");
   if (manifest.owner !== undefined && !STORAGE_OWNERS.includes(manifest.owner)) throw new Error("Invalid backup owner");
+  const checkpointOwner = manifest.owner === 'runtime' || manifest.owner === 'codebase';
+  const moves = new Map<string,string>(), snapshots = new Map<string,Entry>();
+  if (manifest.local_checkpoints !== undefined) {
+    if (!Array.isArray(manifest.local_checkpoints) || !checkpointOwner) throw new Error('Invalid checkpoint manifest');
+    for (const snapshot of manifest.local_checkpoints) {
+      if (moves.has(snapshot)) throw new Error('Duplicate checkpoint manifest mapping');
+      moves.set(snapshot, checkpointName(snapshot));
+    }
+  }
   const actual = await files(source), expected = new Set<string>([MANIFEST, ...(manifestChunks.get(manifest.entries) ?? []).map(chunk => chunk.path)]);
   for (const entry of manifest.entries) {
     safeEntry(entry, expected);
     expected.add(entry.path);
+    if (checkpointOwner && snapshotFile.test(entry.path)) snapshots.set(entry.path,entry);
+  }
+  // Several revisions can share immutable files. Consume the obligation, not the lookup data.
+  const unreferenced = new Set([...moves.keys(), ...snapshots.keys()]);
+  function restoreCheckpoint(snapshot: string, id: string, payload: Record<string,unknown>) {
+    const prefix = moves.get(snapshot) ?? centralCheckpoint(manifest.source_root, snapshot);
+    unreferenced.delete(snapshot);
+    for (const entry of checkpointEntries(prefix,id,payload)) {
+      const stored = snapshots.get(entry.path);
+      if (stored?.kind !== 'file' || stored.bytes !== entry.bytes || stored.digest !== entry.digest) throw new Error('Invalid checkpoint manifest entry');
+      unreferenced.delete(entry.path);
+    }
+    return prefix;
   }
   if (actual.length !== expected.size || actual.some(path => !expected.has(path))) throw new Error("Backup inventory does not match its manifest");
   if (manifest.owner && manifest.entries.some(entry => STORAGE_OWNERS.some(owner => owner !== manifest.owner && entry.path === `${owner}/publication.db`))) throw new Error("Owner backup contains another publication catalog");
@@ -304,7 +395,8 @@ export async function restoreStorage(archiveRoot: string, output: string): Promi
     }
     if (manifest.owner && catalogOwner(join(target, manifest.owner)) !== manifest.owner) throw new Error("Restored owner catalog marker is missing or mismatched");
     if (manifest.owner) {
-      const relocation = rebaseOwnedHistory(target, resolve(output), manifest.source_root);
+      const relocation = rebaseOwnedHistory(target, resolve(output), manifest.source_root, checkpointOwner ? restoreCheckpoint : undefined);
+      if (unreferenced.size) throw new Error('Unreferenced checkpoint manifest data');
       ensureOwnedLayoutFence(target);
       return { ...manifest, relocation };
     }

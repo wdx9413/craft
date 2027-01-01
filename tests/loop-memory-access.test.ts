@@ -71,7 +71,7 @@ test("the loop's memory tools dispatch against a real store", async (t) => {
   const store = await new CraftStore(craftPaths(root)).open();
   t.after(async () => { store.close(); await rm(root, { recursive: true, force: true }); });
   const service = new CraftService(store);
-  store.create("scope_alias", "project-root", { scope: { kind: "project", id: "proj-1" }, alias_kind: "path", alias: root, status: "active" });
+  service.scopeAliasBind({ scope_kind: "project", scope_id: "proj-1", alias_kind: "path", alias: root });
 
   // Register a source and a memory the way the governed path requires.
   service.knowledgeSourceRegister({

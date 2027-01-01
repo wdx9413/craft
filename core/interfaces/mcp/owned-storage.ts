@@ -10,7 +10,9 @@ function containsOnlyBootstrapScaffold(paths: CraftPaths, fenced: boolean): bool
     paths.runtimeDir, paths.artifactsDir, paths.knowledgeDir, paths.memoryDir, paths.sessionsDir, paths.experienceDir,
     paths.knowledgeContentDir, paths.memoryContentDir, paths.experienceContentDir, paths.experienceProcedureDir,
   ]);
-  const files = new Set([paths.configFile, paths.settingsFile, paths.secretsFile]);
+  // Desk may start first. Its own ledgers are opaque to the CLI; never descend into them.
+  const deskRoots = new Set([join(paths.root, "pilot-web"), join(paths.root, "pilot-desktop")]);
+  const files = new Set([paths.configFile, paths.settingsFile, paths.secretsFile, join(paths.root, "workbench.json")]);
   if (fenced) {
     files.add(join(paths.root, ".craft-storage-layout.json"));
     for (const database of [paths.databaseFile, paths.legacyDatabaseFile]) {
@@ -22,6 +24,7 @@ function containsOnlyBootstrapScaffold(paths: CraftPaths, fenced: boolean): bool
     const stat = lstatSync(path, { throwIfNoEntry: false });
     if (!stat) return false;
     if (files.has(path)) return stat.isFile();
+    if (deskRoots.has(path)) return stat.isDirectory();
     if (!directories.has(path) || !stat.isDirectory()) return false;
     return readdirSync(path).every(name => isExpected(join(path, name)));
   };

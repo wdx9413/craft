@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { backupStorage, restoreStorage } from "../core/storage-backup.ts";
 import { initializeOwnedCatalog } from "../core/infrastructure/owned-catalog.ts";
 import { CraftStore } from "../core/infrastructure/store.ts";
-import { sessionStorageScopeId, craftPaths, ensureLayout } from "../core/infrastructure/paths.ts";
+import { craftPaths, ensureLayout } from "../core/infrastructure/paths.ts";
 import { serveMcpHttp } from "../core/interfaces/mcp-http.ts";
 import { openMcpRuntime } from "../core/interfaces/mcp/runtime.ts";
 import { mcpStorageLaunch } from "../core/interfaces/mcp/owned-storage.ts";
@@ -35,6 +35,14 @@ function ownedMcp<T>(owner: Owner, root: string, calls: readonly Call[]): T[] {
     assert.equal(reply.result.isError, false, line);
     return reply.result.structuredContent;
   });
+}
+
+// Session IDs identify the source. The Memory owner issues the durable project scope.
+function projectScope(result: Record<string, unknown>) {
+  const { canonical_scope: scope } = result.identity as { canonical_scope: { kind: string; id: string } };
+  assert.equal(scope.kind, "project");
+  assert.match(scope.id, /^project:/u);
+  return { scope_kind: scope.kind, scope_id: scope.id };
 }
 
 type KnowledgeReply = { id?: string; claim?: { version: number; status: string; content: string; content_ref: { path: string } } };
@@ -109,6 +117,37 @@ test("the Knowledge MCP publishes, reads, retires and restores Claim revisions w
   }
 });
 
+test("first launch leaves Desk ledgers alone and still rejects links, unknown data and shared catalogs", t => {
+  const root = mkdtempSync(join(tmpdir(), "craft-desk-first-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const paths = craftPaths(root), launch = () => mcpStorageLaunch(paths, "syscall", "runtime");
+  for (const name of ["pilot-web", "pilot-desktop"]) {
+    const dir = join(root, name);
+    mkdirSync(dir);
+    writeFileSync(join(dir, "tasks.sqlite"), "not a CLI catalog");
+    assert.equal(launch().initializeOwner, "runtime");
+  }
+  const config = join(root, "workbench.json");
+  writeFileSync(config, "{}");
+  assert.equal(launch().initializeOwner, "runtime");
+  writeFileSync(paths.legacyDatabaseFile, "");
+  assert.throws(launch, /verified migration/u);
+  unlinkSync(paths.legacyDatabaseFile);
+  const dir = join(root, "pilot-web"), target = join(root, "pilot-desktop");
+  renameSync(dir, join(root, "pilot-web-old"));
+  assert.throws(launch, /new, empty data space/u);
+  renameSync(join(root, "pilot-web-old"), join(target, "old"));
+  symlinkSync(target, dir, "junction");
+  assert.throws(launch, /new, empty data space/u);
+  unlinkSync(dir);
+  writeFileSync(dir, "not a directory");
+  assert.throws(launch, /new, empty data space/u);
+  unlinkSync(dir);
+  unlinkSync(config);
+  symlinkSync(target, config, "junction");
+  assert.throws(launch, /new, empty data space/u);
+});
+
 test("an owned catalog keeps existing shared data spaces and mismatched products out", async () => {
   const root = mkdtempSync(join(tmpdir(), "craft-owner-guard-"));
   const mode = "component-knowledge-daily", paths = craftPaths(root);
@@ -168,10 +207,13 @@ test("Memory, Experience and Codebase run their local operations in separate cat
   const memoryRoot = join(directory, "memory-data"), experienceRoot = join(directory, "experience-data");
   const codebaseRoot = join(directory, "codebase-data"), repository = join(directory, "repository");
   try {
+    const project = mkdtempSync(join(directory, "memory-project-"));
+    const [resolved] = ownedMcp<Record<string, unknown>>("memory", memoryRoot, [["craft_scope_identity_resolve_project", { project_root: project }]]);
+    const scope = projectScope(resolved!);
     const [captured, recalled] = ownedMcp<{ memory?: { id: string; content: string }; auto_committed?: boolean }>("memory", memoryRoot, [
       ["craft_memory_capture_user_statement", { memory_id: "local-preference", session_id: "unit-session", session_host: "codex",
-        kind: "preference", topic: "formatting", content: "I prefer short headings in engineering notes." }],
-      ["craft_memory_ledger_get", { memory_id: "local-preference", scope_kind: "session", scope_id: "unit-session", session_host: "codex" }],
+        project_scope_id: scope.scope_id, project_root: project, kind: "preference", topic: "formatting", content: "I prefer short headings in engineering notes." }],
+      ["craft_memory_ledger_get", { memory_id: "local-preference", ...scope }],
     ]);
     assert.equal(captured?.auto_committed, true);
     assert.equal(recalled?.memory?.content, "I prefer short headings in engineering notes.");
@@ -329,7 +371,8 @@ test("different capability owners share a data space without sharing publication
 test("Context recalls an independently written Memory through its owner and rejects a revoked reference", async () => {
   const root = mkdtempSync(join(tmpdir(), "craft-owner-recall-"));
   const environment = { CRAFT_DATA_DIR: root };
-  const memory = await openMcpRuntime("component-memory-daily", { ...environment, CRAFT_STORAGE_OWNER: "memory" });
+  const openMemory = () => openMcpRuntime("component-memory-daily", { ...environment, CRAFT_STORAGE_OWNER: "memory" });
+  let memory = await openMemory();
   let context: Awaited<ReturnType<typeof openMcpRuntime>> | undefined;
   const call = async (server: typeof memory.server, name: string, args: Record<string, unknown>) => {
     const response = await server.handle({ jsonrpc: "2.0", id: name, method: "tools/call", params: { name, arguments: args } });
@@ -340,17 +383,22 @@ test("Context recalls an independently written Memory through its owner and reje
     return result.structuredContent;
   };
   try {
+    const project = mkdtempSync(join(root, "project-"));
+    const scope = projectScope(await call(memory.server, "craft_scope_identity_resolve_project", { project_root: project }));
     await call(memory.server, "craft_memory_capture_user_statement", {
       memory_id: "separate-memory", content: "I prefer short fixture explanations.", session_id: "owner-recall-session",
-      session_host: "codex", kind: "preference", topic: "explanation-length",
+      project_scope_id: scope.scope_id, project_root: project, session_host: "codex", kind: "preference", topic: "explanation-length",
     });
     context = await openMcpRuntime("component-context-agent", { ...environment, CRAFT_STORAGE_OWNER: "context" });
-    const args = { query: "short fixture explanations", scope_kind: "session", scope_id: "owner-recall-session",
+    const args = { query: "short fixture explanations", ...scope,
       session_scope_id: "owner-recall-session", session_host: "codex", members: ["memory"] };
     const resolved = await call(context.server, "craft_context_resolution_resolve", args);
     assert.match(JSON.stringify(resolved), /separate-memory/u);
+    // The Context catalog created after capture now owns lifecycle checks for project writes.
+    memory.close();
+    memory = await openMemory();
     await call(memory.server, "craft_memory_ledger_transition", {
-      memory_id: "separate-memory", expected_version: 1, status: "revoked", reason: "No longer preferred.",
+      memory_id: "separate-memory", ...scope, expected_version: 1, status: "revoked", reason: "No longer preferred.",
     });
     const after = await call(context.server, "craft_context_resolution_resolve", args);
     assert(!JSON.stringify(after).includes('"memory_id":"separate-memory"'));
@@ -372,9 +420,11 @@ test("Memory owner resolves exact portable references and reports stale or forei
     return result.structuredContent;
   };
   try {
+    const project = mkdtempSync(join(root, "project-"));
+    const scope = projectScope(await call("craft_scope_identity_resolve_project", { project_root: project }));
     await call("craft_memory_capture_user_statement", { memory_id: "portable-memory", content: "Prefer brief fixture output.",
-      session_id: "portable-session", session_host: "codex", kind: "preference", topic: "output" });
-    const args = { asset_id: "portable-memory", scope_kind: "session", scope_id: sessionStorageScopeId("codex", "portable-session") };
+      project_scope_id: scope.scope_id, project_root: project, session_id: "portable-session", session_host: "codex", kind: "preference", topic: "output" });
+    const args = { asset_id: "portable-memory", ...scope };
     const created = await call("craft_memory_asset_inspect", { ...args, action: "reference", version: 1 });
     const reference = created.reference as Record<string, unknown>;
     assert.equal(reference.owner, "memory");
@@ -383,10 +433,11 @@ test("Memory owner resolves exact portable references and reports stale or forei
     assert.equal((await resolve()).status, "resolved");
     assert.equal((await resolve({ ...reference, owner: "knowledge" })).status, "denied");
     assert.equal((await resolve({ ...reference, scope: { kind: "session", id: "foreign" } })).status, "denied");
+    assert.equal((await resolve({ ...reference, scope: { kind: "project", id: "project:foreign" } })).status, "denied");
     assert.equal((await resolve({ ...reference, id: "missing" })).status, "missing");
     assert.equal((await resolve({ ...reference, version: 999 })).status, "version_mismatch");
     assert.equal((await resolve({ ...reference, digest: "tampered" })).status, "digest_mismatch");
-    await call("craft_memory_ledger_transition", { memory_id: "portable-memory", expected_version: 1, status: "revoked", reason: "Retire preference." });
+    await call("craft_memory_ledger_transition", { memory_id: "portable-memory", ...scope, expected_version: 1, status: "revoked", reason: "Retire preference." });
     assert.equal((await resolve()).status, "revoked");
   } finally { runtime.close(); rmSync(root, { recursive: true, force: true }); }
 });

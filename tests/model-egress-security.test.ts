@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sanitizeModelEgressRequest } from "../core/model-egress-security.ts";
+import { redactAssignments, sanitizeModelEgressRequest } from "../core/model-egress-security.ts";
 import type { JsonObject } from "../core/infrastructure/store.ts";
+
+test('redaction removes the assignment itself before work notes enter the trace', () => {
+  const fake = ['offline', 'example'].join('-');
+  assert.equal(redactAssignments(`inspect token=${fake} after`), 'inspect [redacted] after');
+  assert.equal(redactAssignments('ordinary question'), 'ordinary question');
+});
 
 const provider = { base_url: "https://models.example/v1", chat_path: "/chat/completions" };
 const request = (body: unknown = { model: "test", messages: [{ role: "user", content: "safe" }] }) => ({

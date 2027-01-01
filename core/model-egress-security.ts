@@ -4,6 +4,11 @@ import { sanitizeModelEgressRequest as sanitizeShared, type EgressProviderBindin
 
 export type { EgressProviderBinding, EgressRequestBinding };
 
+/** Some installed rule sets mask values but retain the assignment, which is unsafe in trace metadata. */
+export function redactAssignments(value: string): string {
+  return value.replace(/(?:api[_-]?key|authorization|cookie|password|secret|token)["']?\s*[:=]\s*(?:bearer\s+)?(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;}]+)/giu, '[redacted]');
+}
+
 /**
  * Final content and destination check used immediately before a transport sends
  * bytes. The scrubbing algorithm is shared with craft-eval; this wrapper supplies

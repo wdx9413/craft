@@ -3,13 +3,14 @@ import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { digestJson, stableDigest, stableDigestStreaming } from "craft-common-base/digest";
-import type { CraftPaths } from "./infrastructure/paths.ts";
+import { existingProjectStorageDirectory, type CraftPaths } from "./infrastructure/paths.ts";
 import { CodebaseStoragePreflightReader, type CodebaseMigrationEntry } from "./codebase-storage-preflight.ts";
 
 type Payload=Record<string,unknown>;
 export type CodebaseHistoryBinding={workspace_ids:string[];checkpoint_ids:string[];project_roots:string[]};
 type Checkpoint={id:string;version:number;workspace:string;stateRevision:number;digest:string;files:Map<string,string>;preflight:CodebaseMigrationEntry};
-type Parent={binding:CodebaseHistoryBinding;digest:string;storage:string};
+type IndexBinding={binding:CodebaseHistoryBinding;snapshots:Checkpoint[]};
+type Parent=IndexBinding & {digest:string;storage:string};
 export function codebaseGraphMatches(kind:string,storage:string,expected:string,payload:Payload):boolean{
   if(kind === "codebase_index_shard")return Array.isArray(payload.nodes) && Array.isArray(payload.edges) && payload.node_count === payload.nodes.length && payload.edge_count === payload.edges.length
     && payload.graph_digest === expected && (storage === "sharded-v1" ? stableDigest({nodes:payload.nodes,edges:payload.edges}):digestJson({nodes:payload.nodes,edges:payload.edges})) === expected;
@@ -47,30 +48,40 @@ export class CodebaseHistoryBindings {
         const index=readPayload("codebase_index",row.id,row.version,row.payload_json),binding=this.indexBinding(index);
         if(!binding)continue;
         const ids=Array.isArray(index.shard_ids)?index.shard_ids:[],digests=Array.isArray(index.shard_digests)?index.shard_digests:[];
-        ids.forEach((id,ordinal)=>this.addParent("codebase_index_shard",String(id),{binding,digest:String(digests[ordinal]),storage:String(index.graph_storage)}));
-        for(const ref of Array.isArray(index.edge_route_shards)?index.edge_route_shards as Payload[]:[])this.addParent("codebase_index_edge_route",String(ref.id),{binding,digest:String(ref.digest),storage:String(index.graph_storage)});
+        ids.forEach((id,ordinal)=>this.addParent("codebase_index_shard",String(id),{...binding,digest:String(digests[ordinal]),storage:String(index.graph_storage)}));
+        for(const ref of Array.isArray(index.edge_route_shards)?index.edge_route_shards as Payload[]:[])this.addParent("codebase_index_edge_route",String(ref.id),{...binding,digest:String(ref.digest),storage:String(index.graph_storage)});
       }
     }finally{database.close();}
   }
   private addParent(kind:string,id:string,parent:Parent):void{
     const key=JSON.stringify([kind,id]),parents=this.parents.get(key) ?? [];parents.push(parent);this.parents.set(key,parents);
   }
-  private indexBinding(index:Payload):CodebaseHistoryBinding|null{
+  private indexBinding(index:Payload):IndexBinding|null{
     const candidates=(this.checkpoints.get(String(index.checkpoint_id)) ?? []).filter(item=>item.workspace === index.workspace_id && (typeof index.snapshot_digest === "string" ? item.digest === index.snapshot_digest : typeof index.input_digest === "string" && typeof index.analyzer === "string" && typeof index.analyzer_version === "string") && item.preflight.project_root && ["current","legacy_ready"].includes(item.preflight.status));
     const roots=[...new Set(candidates.map(item=>item.preflight.project_root!))];
-    return roots.length === 1 && new Set(candidates.map(item=>item.digest)).size === 1 ? {workspace_ids:[String(index.workspace_id)],checkpoint_ids:[String(index.checkpoint_id)],project_roots:roots}:null;
+    if(roots.length !== 1 || new Set(candidates.map(item=>item.digest)).size !== 1)return null;
+    const binding={workspace_ids:[String(index.workspace_id)],checkpoint_ids:[String(index.checkpoint_id)],project_roots:roots};
+    return {binding,snapshots:candidates};
   }
   artifactDirectories(index:Payload):string[]{
     const directories=new Set<string>();
-    for(const item of this.checkpoints.get(String(index.checkpoint_id)) ?? []){
-      if(item.workspace !== index.workspace_id)continue;
+    for(const item of this.indexBinding(index)?.snapshots ?? []){
       const source=resolve(item.preflight.source_root),directory=resolve(source,"../../../..");
-      if(!directory.startsWith(resolve(this.paths.root,"projects")+sep) || source !== join(directory,"codebase","snapshots",item.workspace,item.id))continue;
+      if(source !== join(directory,"codebase","snapshots",item.workspace,item.id))continue;
       try{
+        const anchors = this.anchors.get(JSON.stringify([item.workspace,item.stateRevision]));
+        if (basename(directory) === '.craft_data') {
+          const project = resolve(directory, '..');
+          if (anchors?.has(project) && existingProjectStorageDirectory(this.paths,project) === directory) {
+            directories.add(join(directory,'codebase','indexes',item.workspace,'graph_records'));
+          }
+          continue;
+        }
+        if (!directory.startsWith(resolve(this.paths.root,'projects') + sep)) continue;
         const file=join(directory,"project.json");if(lstatSync(file).isSymbolicLink())continue;
         const marker=JSON.parse(readFileSync(file,"utf8")) as Payload;
         const root=String(marker.canonical_root),hash=createHash("sha256").update(root).digest("hex");
-        if(marker.schema_version !== 1 || marker.path_sha256 !== hash || marker.directory_name !== basename(directory) || !this.anchors.get(JSON.stringify([item.workspace,item.stateRevision]))?.has(root))continue;
+        if(marker.schema_version !== 1 || marker.path_sha256 !== hash || marker.directory_name !== basename(directory) || !anchors?.has(root))continue;
         directories.add(join(directory,"codebase","indexes",item.workspace,"graph_records"));
       }catch{continue;}
     }
@@ -81,12 +92,11 @@ export class CodebaseHistoryBindings {
       const item=this.checkpoints.get(id)?.find(item=>item.version === version);
       return item?.preflight.project_root && ["current","legacy_ready"].includes(item.preflight.status) ? {workspace_ids:[item.workspace],checkpoint_ids:[id],project_roots:[item.preflight.project_root]}:null;
     }
-    if(kind === "codebase_index")return this.indexBinding(payload);
+    if(kind === "codebase_index")return this.indexBinding(payload)?.binding ?? null;
     if(kind === "codebase_index_shard" || kind === "codebase_index_edge_route"){
       const valid=(this.parents.get(JSON.stringify([kind,id])) ?? []).filter(parent=>{
         if(kind === "codebase_index_shard"){
-          const snapshots=parent.binding.checkpoint_ids.flatMap(id=>this.checkpoints.get(id)!).filter(item=>parent.binding.workspace_ids.includes(item.workspace));
-          if(!Array.isArray(payload.nodes) || !snapshots.some(snapshot=>(payload.nodes as Payload[]).every(node=>snapshot.files.get(String(node.path)) === node.source_digest)))return false;
+          if(!Array.isArray(payload.nodes) || !parent.snapshots.some(snapshot=>(payload.nodes as Payload[]).every(node=>snapshot.files.get(String(node.path)) === node.source_digest)))return false;
           return codebaseGraphMatches(kind,parent.storage,parent.digest,payload);
         }
         return codebaseGraphMatches(kind,parent.storage,parent.digest,payload);

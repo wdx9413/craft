@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { readFile, writeFile, mkdir, readdir, stat, lstat, realpath, rename } from "node:fs/promises";
+import { readFile, writeFile, mkdir, readdir, stat, lstat, realpath, rename, unlink } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { homedir } from "node:os";
 import { CraftStore, type JsonObject } from "./infrastructure/store.ts";
@@ -23,7 +23,7 @@ const IGNORED_DIRECTORIES = new Set([".git", ".hg", ".svn", "node_modules", "dis
 
 function contained(root: string, candidate: string): boolean {
   const rel = relative(root, candidate);
-  return rel === "" || (!rel.startsWith("..") && !rel.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) && !rel.startsWith("/"));
+  return !isAbsolute(rel) && !rel.startsWith('..');
 }
 
 function globPattern(value: unknown): RegExp | null {
@@ -39,6 +39,32 @@ function globPattern(value: unknown): RegExp | null {
     else source += char.replace(/[|\\{}()[\]^$+?.]/gu, "\\$&");
   }
   return new RegExp(`^${source}$`, "u");
+}
+
+/** Preserve a leading BOM; lossy decoding could silently change bytes outside an approved edit. */
+export async function readPatchText(path: string): Promise<string> {
+  const bytes = await readFile(path);
+  if (bytes.includes(0)) throw new Error('workspace_patch requires UTF-8 text');
+  return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+}
+
+/** Literal replacement for both the approval preview and execution. Whitespace and $ sequences are data. */
+export function patchText(before: string, edits: unknown): string {
+  if (!Array.isArray(edits) || !edits.length || edits.length > 100) throw new Error('edits must contain 1..100 replacements');
+  let after = before;
+  for (const [index, raw] of edits.entries()) {
+    const edit = object(raw, `edits[${index}]`);
+    const from = edit.old_text, to = edit.new_text;
+    if (typeof from !== 'string' || !from || !from.isWellFormed()) throw new Error(`edits[${index}].old_text must be non-empty Unicode text`);
+    if (typeof to !== 'string' || to.includes('\0') || !to.isWellFormed()) throw new Error(`edits[${index}].new_text must be a text string`);
+    const parts = after.split(from);
+    if (parts.length === 1) throw new Error(`edits[${index}].old_text was not found`);
+    if (parts.length > 2 && edit.replace_all !== true) throw new Error(`edits[${index}].old_text is ambiguous`);
+    if (after.length + (parts.length - 1) * (to.length - from.length) > 4 * 1024 * 1024) throw new Error('Patch result is too large');
+    after = parts.join(to);
+  }
+  if (!after.isWellFormed()) throw new Error('Patch result must be Unicode text');
+  return after;
 }
 
 /** v0.12.13 bounded action gateway. The default adapter never executes shell or remote effects. */
@@ -74,10 +100,8 @@ export class ActionGatewayKernel {
     const dataRoot = resolve(this.dataRoot);
     const operation = String(action.operation);
     const relativePath = text(fallback(args.relative_path, ""), "relative_path");
-    const inWorkspace = isAbsolute(relativePath)
-      ? false
-      : !relative(workspace, resolve(workspace, relativePath)).startsWith("..");
-    const inDataRoot = isAbsolute(relativePath) && !relative(dataRoot, resolve(relativePath)).startsWith("..");
+    const inWorkspace = !isAbsolute(relativePath) && contained(workspace, resolve(workspace, relativePath));
+    const inDataRoot = isAbsolute(relativePath) && contained(dataRoot, resolve(relativePath));
     if (!inWorkspace && !inDataRoot) throw new Error("Action path escapes workspace and Craft data root");
     const target = inWorkspace ? resolve(workspace, relativePath) : resolve(relativePath);
     if (operation === "workspace_read") {
@@ -87,8 +111,16 @@ export class ActionGatewayKernel {
     }
     if (operation === "workspace_write") {
       if (effect !== "local_write") throw new Error("workspace_write requires local_write effect");
-      const content = text(args.content, "content");
-      await mkdir(resolve(target, ".."), { recursive: true }); await writeFile(target, content, "utf8");
+      const create = args.create_only === true;
+      const content = create && typeof args.content === 'string' ? args.content : text(args.content, 'content');
+      if (create) {
+        const parent = resolve(target, '..');
+        if (!inWorkspace || await realpath(parent) !== parent || !contained(await realpath(workspace), target)) throw new Error('Expected an existing workspace directory without links');
+        await writeFile(target, content, {encoding:'utf8',flag:'wx',mode:0o600});
+      } else {
+        await mkdir(resolve(target, '..'), {recursive:true});
+        await writeFile(target, content, 'utf8');
+      }
       return this.finish(action, { operation, path: relativePath, bytes: Buffer.byteLength(content), result_digest: digestJson(content) });
     }
     if (operation === "workspace_list") {
@@ -167,29 +199,22 @@ export class ActionGatewayKernel {
     if (operation === "workspace_patch") {
       if (effect !== "local_write") throw new Error("workspace_patch requires local_write effect");
       const expectedDigest = text(args.expected_digest, "expected_digest");
-      const edits = Array.isArray(args.edits) ? args.edits : [];
-      if (!edits.length || edits.length > 100) throw new Error("edits must contain 1..100 replacements");
       const root = await realpath(workspace);
       const target = await this.safeExistingPath(root, relativePath);
       const targetStat = await lstat(target);
-      if (!targetStat.isFile() || targetStat.isSymbolicLink()) throw new Error("workspace_patch target must be a regular file");
-      const before = await readFile(target, "utf8");
+      if (target !== resolve(root, relativePath) || !targetStat.isFile() || targetStat.nlink !== 1) throw new Error('workspace_patch requires a regular file without links');
+      const before = await readPatchText(target);
       if (digestJson(before) !== expectedDigest) throw new Error("workspace_patch expected_digest does not match current content");
-      let after = before;
-      for (const [index, raw] of edits.entries()) {
-        const edit = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as JsonObject : null;
-        if (!edit) throw new Error(`edits[${index}] must be an object`);
-        const oldText = text(edit.old_text, `edits[${index}].old_text`);
-        const newText = typeof edit.new_text === "string" ? edit.new_text : (() => { throw new Error(`edits[${index}].new_text must be a string`); })();
-        if (!oldText) throw new Error(`edits[${index}].old_text must not be empty`);
-        const occurrences = after.split(oldText).length - 1;
-        if (occurrences === 0) throw new Error(`edits[${index}].old_text was not found`);
-        if (edit.replace_all !== true && occurrences !== 1) throw new Error(`edits[${index}].old_text is ambiguous`);
-        after = edit.replace_all === true ? after.split(oldText).join(newText) : after.replace(oldText, newText);
-      }
+      const after = patchText(before, args.edits);
       const temporary = `${target}.${process.pid}.${randomUUID()}.tmp`;
-      await writeFile(temporary, after, { encoding: "utf8", mode: targetStat.mode });
-      await rename(temporary, target);
+      await writeFile(temporary, after, { encoding: 'utf8', mode: targetStat.mode, flag: 'wx' });
+      try {
+        if (await realpath(target) !== target || await readPatchText(target) !== before) throw new Error('File changed before patch commit');
+        await rename(temporary, target);
+      } catch (error) {
+        await unlink(temporary);
+        throw error;
+      }
       const result = { operation, path: relativePath, before_digest: digestJson(before), after_digest: digestJson(after),
         bytes: Buffer.byteLength(after), result_digest: digestJson(after) };
       return this.finish(action, result);

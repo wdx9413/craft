@@ -510,6 +510,7 @@ test("trusted Mod tool-call patches reach the internal action only after Craft's
     await f.service.internalHost.execute({ dispatch_id: dispatch.id, prompt: "search" });
     const receipt = f.store.list("mod_runtime_receipt", 20, item => item.event === "craft.tool.call@1")[0];
 
+    assert.equal(receipt?.status, "completed", String(receipt?.failure_reason));
     assert.equal(((receipt?.result as JsonObject).arguments as JsonObject).query, "patched");
     assert.equal(((receipt?.execution as JsonObject[])[0]?.result), "patch");
     const toolMessage = (lastRequest!.messages as JsonObject[]).find(message => message.role === "tool");

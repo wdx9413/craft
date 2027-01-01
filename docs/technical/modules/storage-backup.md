@@ -11,4 +11,12 @@ craft storage-restore --backup /absolute/new-backup --output /absolute/new-resto
 
 恢复不会覆盖现有目录。失败时清理此次创建的输出目录，不删除备份源。生成的目录是**暂存恢复**：已有记录可能含原路径引用，必须在停机状态放回输出中的 original_root 后再启用。保留原数据目录用于回退，不同时启动原目录和恢复副本。跨数据根的路径迁移仍需独立迁移工具与验收；本命令不批量替换内部绝对路径。
 
+按 `runtime` 或 `codebase` 单独备份时，历史检查点可能在数据根的 `projects/` 下，新检查点在各项目的 `.craft_data/codebase/snapshots/` 下。后者需要逐个指定项目的绝对路径，例如：
+
+```sh
+craft storage-backup --product codebase --snapshot-project /absolute/project --output /absolute/new-archive
+```
+
+有多个项目就重复 `--snapshot-project`。项目未授权、身份不符、快照文件缺失或内容已变时，备份会报错。只复制检查点清单里的文件，不打包工作区其他内容。恢复时将这些快照放进新的数据根，不会把文件写回原项目。要备份整个项目的私有数据，仍须另行保存 `.craft_data/`。
+
 这是一致性维护备份，不是加密备份或异地灾备。包含实际业务正文和配置，按原数据同等级保护。清单摘要用于检测内容变化，不是可信签名，也不授予知识或发布准入。

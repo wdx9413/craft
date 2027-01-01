@@ -26,7 +26,7 @@ import { estimateTokens } from "../core/token-budget.ts";
 import { compactContextResponse } from "../core/context-response-projection.ts";
 
 async function fixture() {
-  const root = mkdtempSync(join(tmpdir(), "craft-repository-context-"));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "craft-repository-context-")));
   const repo = join(root, "repo"); mkdirSync(repo);
   const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { stdio: "pipe" });
   git("init", "-q");
@@ -267,7 +267,7 @@ test("semantic repository onboarding uses only explicitly trusted LSP adapters a
     const first = f.service.codebaseRepositoryEnsure({ project_root: f.repo, index_depth: "semantic" });
     assert.equal(first.status, "ready"); assert.equal(calls.length, 1);
     assert.deepEqual(timeouts, [4_567]); assert.equal(calls[0]!.request_timeout_ms, 4_567);
-    assert.equal(calls[0]!.command, process.execPath);
+    assert.equal(calls[0]!.command, realpathSync(process.execPath));
     assert.equal((calls[0]!.documents as JsonObject[])[0]!.language, "cpp");
     assert.equal((calls[0]!.documents as JsonObject[]).length, 1);
     assert(JSON.stringify(first.summary).includes("document_limit"));
@@ -1737,8 +1737,10 @@ test("source discovery honors ignores, excludes, disabled and bounded reads with
     linkFileSync(join(f.repo, "a.ts"), join(f.repo, "link.ts"));
     linkFileSync(join(f.repo, "missing-target.ts"), join(f.repo, "dangling.ts"));
     mkdirSync(join(f.repo, "linked-directory")); f.write("linked-directory/external.ts", "outside snapshot"); f.git("add", "linked-directory/external.ts");
-    rmSync(join(f.repo, "linked-directory"), { recursive: true }); linkDirectorySync(f.root, join(f.repo, "linked-directory"));
-    writeFileSync(join(f.root, "external.ts"), "external source must not be read");
+    // Git for Windows enumerates junctions. Keep the external target outside the repository without creating a cycle.
+    const outside = join(f.root, "outside"); mkdirSync(outside);
+    rmSync(join(f.repo, "linked-directory"), { recursive: true }); linkDirectorySync(outside, join(f.repo, "linked-directory"));
+    writeFileSync(join(outside, "external.ts"), "external source must not be read");
     f.write("deleted.ts", "deleted from working tree"); f.git("add", "deleted.ts"); rmSync(join(f.repo, "deleted.ts"));
     f.write("null.ts", "\0"); f.write("huge.ts", "x".repeat(1024 * 1024 + 1));
     f.write(".craft-codebase.json", JSON.stringify({ exclude_paths: ["exclude.py", "other/"] }));
@@ -2436,7 +2438,9 @@ test("project Knowledge discovery records bounded partial ingestion and skips ma
     const scope = ((f.service.scopeIdentityResolveProject({ project_root: f.repo }).identity as JsonObject).canonical_scope as JsonObject);
     mkdirSync(join(f.repo, "README.md"));
     f.write("AGENTS.md", "# Local project rules\n");
-    f.write(".serena", "not a directory");
+    // Test a malformed leaf on every filesystem. The Knowledge package separately checks malformed and linked parents.
+    mkdirSync(join(f.repo, ".serena"));
+    linkDirectorySync(join(f.repo, "README.md"), join(f.repo, ".serena", "memories"));
     Object.assign(f.service.knowledgeSources, { sourceIngest() { return { status: "partial" }; } });
     const result = f.service.knowledgeSources.discoverProjectSources({ project_root: f.repo, scope_kind: "project", scope_id: scope.id });
     assert.equal(result.status, "partial");

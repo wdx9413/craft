@@ -84,13 +84,14 @@ export async function executeModHook(packageRootValue: string, manifest: JsonObj
   const timeoutMs = Number(timeoutValue);
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 10 || timeoutMs > MAX_HOOK_TIMEOUT_MS) throw new Error("Mod Hook timeout is unsupported");
   const startedAt = Date.now();
-  const deadline = startedAt + timeoutMs;
+  // Charge host WASM startup to elapsed time, not to the first Mod. Budget all package work.
+  const runtimeModule = await getQuickJS();
+  const deadline = Date.now() + timeoutMs;
   const packageRoot = realpathSync(packageRootValue);
   const entry = String(manifest.entry);
   const sourceEntry = confinedModule(packageRoot, entry);
   const declared = new Map(((manifest.hooks ?? []) as JsonObject[]).map((hook) => [String(hook.event), hook]));
   const registered = new Map<string, QuickJSHandle>();
-  const runtimeModule = await getQuickJS();
   const runtime = runtimeModule.newRuntime();
   runtime.setMemoryLimit(MEMORY_LIMIT_BYTES);
   runtime.setMaxStackSize(STACK_LIMIT_BYTES);

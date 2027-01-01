@@ -1,3 +1,11 @@
+## Unreleased
+
+- Run a task from the terminal with `craft exec`, start a conversation with `craft`, and continue in the same directory with `craft resume`. The first-run prompt offers direct APIs, native clients, or an MCP-only setup.
+- Select an API endpoint explicitly. Native subscriptions stay with their own clients. Changing the endpoint blocks continuation rather than sending history to another provider.
+- Let Workbench opt in to read-only execution using `craft.exec.v1`. A returned answer still needs review. In a terminal, `--edit` allows individually confirmed UTF-8 patches and exclusive file creation. `--expect-file` checks the file rather than the model's claim.
+- Use a registered model for one invocation with `--model <id>`. Existing loopback gateways can use their local key without changing the default provider.
+- Run affected tests and risk-tiered diff coverage by default. The release suite is still available as `pnpm run test:full`.
+
 ## 0.20.3
 
 - Discover custom provider models from the configured API Base URL for OpenAI-compatible and Anthropic endpoints; keep credentials in the Craft process environment and allow manual model IDs when listing is unavailable.

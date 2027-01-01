@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { RELEASE_PRODUCTS, releaseProductVersion } from "../../core/release-catalog.ts";
 import { skillVersionNotAhead } from "./skill-release-compatibility.ts";
+import { checkMarketplaceRelease } from "./check-cli-marketplace.ts";
 
 /**
  * One release version, enforced.
@@ -16,10 +17,6 @@ const root = resolve(import.meta.dirname, "..", "..");
 
 async function json(path: string): Promise<Record<string, unknown>> {
   return JSON.parse(await readFile(resolve(root, path), "utf8")) as Record<string, unknown>;
-}
-
-async function jsonAt(base: string, path: string): Promise<Record<string, unknown>> {
-  return JSON.parse(await readFile(resolve(base, path), "utf8")) as Record<string, unknown>;
 }
 
 const packageVersion = (await json("package.json")).version;
@@ -94,50 +91,7 @@ if (!existsSync(marketplaceRoot)) {
 if (!existsSync(marketplaceReleasePath)) {
   throw new Error("craft-marketplace/release.json is missing; a skipped version check is not a clean audit");
 }
-{
-  const marketplaceVersion = (await jsonAt(marketplaceRoot, "release.json")).version;
-  if (typeof marketplaceVersion !== "string" || !/^\d+\.\d+\.\d+$/u.test(marketplaceVersion)) {
-    throw new Error("craft-marketplace/release.json must provide a semantic Marketplace version");
-  }
-
-  const componentReleases = (await jsonAt(marketplaceRoot, "release.json")).component_releases as Record<string, { version?: unknown }> | undefined;
-  const marketplaceComponents = (await jsonAt(marketplaceRoot, "release.json")).components;
-  if (!Array.isArray(marketplaceComponents) || marketplaceComponents.some((name) => typeof name !== "string")) {
-    throw new Error("craft-marketplace/release.json components must be a list of component names");
-  }
-  for (const componentName of marketplaceComponents as string[]) {
-    const paths = [`plugins/${componentName}/.codex-plugin/plugin.json`, `plugins/${componentName}/.claude-plugin/plugin.json`];
-    const componentVersion = componentReleases?.[componentName]?.version;
-    if (typeof componentVersion !== "string" || !/^\d+\.\d+\.\d+$/u.test(componentVersion)) {
-      throw new Error(`craft-marketplace/release.json component_releases.${componentName}.version must be a semantic component version`);
-    }
-    let checkedManifest = false;
-    for (const path of paths) {
-      if (!existsSync(resolve(marketplaceRoot, path))) continue;
-      checkedManifest = true;
-      const manifestVersion = (await jsonAt(marketplaceRoot, path)).version;
-      if (manifestVersion !== componentVersion) {
-        throw new Error(`craft-marketplace/${path} version ${String(manifestVersion)} differs from component release ${componentVersion}`);
-      }
-    }
-    if (!checkedManifest) {
-      throw new Error(`craft-marketplace/release.json lists component ${componentName}, but no component manifest exists to verify`);
-    }
-  }
-
-  const catalogPath = ".claude-plugin/marketplace.json";
-  if (!existsSync(resolve(marketplaceRoot, catalogPath))) {
-    throw new Error(`craft-marketplace/${catalogPath} is missing; a skipped catalog version check is not a clean audit`);
-  }
-  {
-    const catalogVersion = (await jsonAt(marketplaceRoot, catalogPath)).version;
-    const marketplaceReadme = await readFile(resolve(marketplaceRoot, "README.md"), "utf8");
-    const craftVersionLine = marketplaceReadme.split(/\r?\n/u).find((line) => /^- Craft version/u.test(line));
-    if (!craftVersionLine?.includes(`\`${packageVersion}\``) || catalogVersion !== packageVersion) {
-      throw new Error(`craft-marketplace/${catalogPath} version must match the Craft distribution version ${packageVersion}`);
-    }
-  }
-}
+checkMarketplaceRelease(marketplaceRoot, packageVersion);
 
 /**
  * The release version must not appear in a source path.

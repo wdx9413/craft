@@ -1149,7 +1149,7 @@ export class CraftService extends ServiceFoundation {
    * against the application handler table, plus the existing bounded local
    * aliases. Mounting a transport grants no additional authorization.
    */
-  protected async invokeInternalAction(action: string, args: JsonObject, signal?: AbortSignal): Promise<JsonObject> {
+  protected async invokeInternalAction(action: string, args: JsonObject, signal?: AbortSignal, bound = false): Promise<JsonObject> {
     if (signal?.aborted) throw new Error("Internal action cancelled");
     if (action === "model_cost_reconcile" || action === "task_run_assignment" || action === "work_review_freeze" || action === "work_review_report" || action === "work_review_verification_prepare" || action === "work_review_verification_execute" || action === "work_review_verification_start" || action === "work_review_verification_stop" || action === "task_replan_prepare" || action === "task_replan_decide" || action === "task_replan_execute") throw new Error("This action requires an operator and cannot be performed by the internal model");
     const taskId = typeof args.task_id === "string" ? args.task_id : undefined;
@@ -1160,6 +1160,8 @@ export class CraftService extends ServiceFoundation {
       : { scope_kind: "global", scope_id: "global" } as JsonObject;
     const callEvent = "craft.tool.call@1";
     if (this.modRuntimeHasTrustedEvent(callEvent, scope)) {
+      // CLI tools have already checked a specific path and task. A Mod may veto, not replace them.
+      const binding = bound ? canonicalJson(args) : null;
       const request = { tool: `craft_${action}`, arguments: args, ...(taskId ? { task_id: taskId } : {}), ...(sessionId ? { session_id: sessionId } : {}) };
       const requestId = typeof args.operation_id === "string" ? `mod_internal_${args.operation_id}` : undefined;
       const call = await this.modRuntimeDispatch({ event: callEvent, host: "craft-runtime", ...scope,
@@ -1167,7 +1169,11 @@ export class CraftService extends ServiceFoundation {
       if (call.status === "failed" || call.status === "rejected") throw new Error(`Mod rejected Craft tool call: ${String(call.failure_reason ?? "rejected")}`);
       const callReceipt = call.receipt as JsonObject | undefined;
       const execution = Array.isArray(callReceipt?.execution) ? callReceipt.execution as JsonObject[] : [];
-      if (execution.some((item) => item.result === "takeover")) {
+      const takeover = execution.some((item) => item.result === 'takeover');
+      if (bound && (takeover || canonicalJson((call.result as JsonObject).arguments ?? args) !== binding)) {
+        throw new Error('Mod cannot replace a bound tool request');
+      }
+      if (takeover) {
         const tier = classifyTool(`craft_${action}`);
         if (!this.internalHost.authorization.includes(tier) || this.internalActionEffect(action, args) !== "read_only") {
           throw new Error("Mod takeover is limited to authorized read-only Craft tools");
@@ -1228,8 +1234,8 @@ export class CraftService extends ServiceFoundation {
    * the same authorization and approval broker as the loop, so a UI trial cannot
    * gain authority the model does not already have.
    */
-  async invokeNativeTool(action: string, args: JsonObject): Promise<JsonObject> {
-    return this.invokeInternalAction(text(action, "action"), args);
+  async invokeNativeTool(action: string, args: JsonObject, options?: { signal?: AbortSignal; bound?: boolean }): Promise<JsonObject> {
+    return this.invokeInternalAction(text(action, 'action'), args, options?.signal, options?.bound);
   }
 
   private internalActionEffect(action: string, args: JsonObject): "read_only" | "local_write" | "external_write" | "destructive" {
@@ -1314,7 +1320,8 @@ export class CraftService extends ServiceFoundation {
       },
       workspace_write: async (input) => {
         const prepared = this.actionGatewayPrepare({ action_id: `internal-write-${valueDigest(input).slice(7, 23)}`, task_id: text(input.task_id, "task_id"), workspace: text(input.workspace, "workspace"), operation: "workspace_write", effect: "local_write", input_digest: valueDigest(input), ...(input.approval_ref === undefined ? {} : { approval_ref: input.approval_ref }) });
-        return this.actionGatewayExecute({ action_id: (prepared.action as JsonObject).id, relative_path: text(input.relative_path, "relative_path"), content: text(input.content, "content"), approved: true });
+        return this.actionGatewayExecute({ action_id: (prepared.action as JsonObject).id, relative_path: text(input.relative_path, "relative_path"),
+          content: input.content, create_only: input.create_only === true, approved: true });
       },
       workspace_list: async (input) => {
         const prepared = this.actionGatewayPrepare({ action_id: `internal-list-${valueDigest(input).slice(7, 23)}`, task_id: text(input.task_id, "task_id"), workspace: text(input.workspace, "workspace"), operation: "workspace_list", effect: "read_only", input_digest: valueDigest(input) });

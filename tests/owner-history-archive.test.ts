@@ -127,7 +127,7 @@ test("source increments and Markdown edits during export require a fresh snapsho
 
 
 test("chunk boundaries, invalid ranges and attachment traversal are enforced",async()=>{
-  const temp=mkdtempSync("/tmp/craft-history-chunks-"), paths=craftPaths(join(temp,"source")),target=join(temp,"archive");
+  const temp=mkdtempSync(join(tmpdir(),"craft-history-chunks-")), paths=craftPaths(join(temp,"source")),target=join(temp,"archive");
   const db=database(paths.databaseFile);
   try {
     db.exec("BEGIN");
@@ -264,11 +264,17 @@ test("FTS virtual tables seal persisted shadow rows even without the SQLite exte
  const {execFileSync}=await import("node:child_process");
  const {verifyHistoryArchiveSources}=await import("../core/owner-history-archive.ts");
  const temp=mkdtempSync(join(tmpdir(),"craft-history-fts-")),paths=craftPaths(join(temp,"source")),db=database(paths.databaseFile);
- row(db,"craft_note","fts_fixture",1,{text:"synthetic"});db.close();
+ row(db,"craft_note","fts_fixture",1,{text:"synthetic"});
+ const hasFts=db.prepare("select sqlite_compileoption_used('ENABLE_FTS5') as enabled").get()!.enabled;db.close();
+ const execute=(sql:string)=>{
+  if(!hasFts)return execFileSync('sqlite3',[paths.databaseFile,sql]);
+  const connection=new DatabaseSync(paths.databaseFile);
+  try{connection.exec(sql);}finally{connection.close();}
+ };
  try{
-  execFileSync("/usr/bin/sqlite3",[paths.databaseFile,"CREATE VIRTUAL TABLE synthetic_search USING fts5(body); INSERT INTO synthetic_search(body) VALUES('synthetic initial');"]);
+  execute("CREATE VIRTUAL TABLE synthetic_search USING fts5(body); INSERT INTO synthetic_search(body) VALUES('synthetic initial');");
   const manifest=await archiveOwnerHistory(paths,join(temp,"archive"));verifyHistoryArchiveSources(manifest);
-  execFileSync("/usr/bin/sqlite3",[paths.databaseFile,"INSERT INTO synthetic_search(body) VALUES('synthetic changed');"]);
+  execute("INSERT INTO synthetic_search(body) VALUES('synthetic changed');");
   assert.throws(()=>verifyHistoryArchiveSources(manifest),/source changed/u);
  }finally{rmSync(temp,{recursive:true,force:true});}
 });

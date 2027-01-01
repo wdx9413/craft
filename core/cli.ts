@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import { DEFAULT_RUNTIME_MEMBERS, openCapabilityService } from "./interfaces/mcp/runtime.ts";
+import { agentCommand, probeAgent, reportAgentError } from "./interfaces/cli-agent.ts";
+import { checkedProvider, initializeCliConfig, modelChoices, providerCommand } from "./cli-providers.ts";
 import { presentStorageOwners, STORAGE_OWNERS } from "./infrastructure/owned-catalog.ts";
 import { backupOwnerStorage, backupStorage, restoreStorage } from "./storage-backup.ts";
 import { ComponentTraceKernel } from "./component-trace.ts";
@@ -11,7 +13,7 @@ import { lstatSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { stdin, stdout } from "node:process";
 import { pathToFileURL } from "node:url";
-import { configureContentLanguage, initializeConfig, loadConfig, setMode, type CraftMode, type DirectProvider,
+import { configureContentLanguage, loadConfig, setMode, type CraftMode, type DirectProvider,
   type InitInput, type RuntimeKind, configureSemanticSearch } from "./config.ts";
 import { type EmbeddingProviderConfig } from "./semantic.ts";
 import { craftPaths } from "./infrastructure/paths.ts";
@@ -24,7 +26,7 @@ import { LocalSupervisor, SupervisorClient } from "./supervisor.ts";
 import { openBrowser } from "./browser.ts";
 import { loadSettingsSync, saveSettingsSync } from "./settings.ts";
 import { VERSION } from "./service.ts";
-import { credentialStatus, createFetchTransport, providerFromConfig } from "./model-gateway.ts";
+import { credentialStatus, createFetchTransport } from "./model-gateway.ts";
 import { hydrateSecretsIntoEnv } from "./secrets-store.ts";
 import { digestJson } from "./digest.ts";
 import { contextReadinessDoctor } from "./context-readiness-doctor.ts";
@@ -42,7 +44,23 @@ import { installLearningWorkerLaunchAgent, learningWorkerLaunchAgentStatus, star
 const HELP = `Craft
 
 Usage:
-  craft                         Start onboarding or open the active mode
+  craft                         打开对话；首次使用时配置模型
+  craft exec "目标"             在当前目录只读执行，返回结果和会话编号
+  craft exec --model <id> "目标" 只在本次使用已登记模型，不改默认选择（chat、resume 同样可用）
+  craft exec --edit "目标"      在交互终端确认修改范围
+  craft exec --expect "文字" "目标"  核对回复是否含指定文字，缺失时以非零状态退出
+    加 --expect-file <文件>     改为核对本地文件，不以模型回复为准
+  craft chat [--edit]           连续对话，/new 新会话，/exit 退出
+  craft exec --json --read-only -  从标准输入读取目标，输出一行 JSON
+  craft exec --probe [--model <id>]  检查直连模型配置，不发送请求
+  craft sessions                查看这个目录的最近会话
+  craft resume <id> ["追问"]    继续指定会话；不是重放原操作
+  craft provider add <id> --base-url <URL> --model <MODEL> --api-key-env <NAME>
+                              [--protocol openai-compatible|anthropic]
+  craft model list              查看模型，* 表示当前选择
+  craft model use <id>          为新会话切换模型
+  craft auth status             查看凭据是否已配置
+  craft auth login codex|claude 使用客户端官方登录入口
   craft init [options]          Configure Craft
   craft config show             Print redacted configuration
   craft config language <tag>   Set generated Knowledge and Experience text language
@@ -50,10 +68,11 @@ Usage:
   craft migrate history [--apply]
                                 Plan (default) or explicitly apply legacy Knowledge/Experience repair
   craft storage-backup --output <new-directory>   Back up the data directory for maintenance
+    --product runtime|codebase [--snapshot-project <absolute-directory>]  包含指定项目的受管快照（可重复）
   craft storage-restore --backup <directory> --output <new-directory>
                                 Verify and restore into a new directory
   craft --product <owner> ...   Select the matching capability owner (or CRAFT_STORAGE_OWNER)
-  craft version                 Print the Craft product version
+  craft version | -v | --version   显示 Craft 版本
   craft run --goal <text>       Run a governed standalone Agent task
   craft run --project <id> ...  Attach the run to a durable Project Brain
   craft run --resume <dispatch> Resume a crashed/running dispatch with the exact goal
@@ -177,7 +196,7 @@ async function promptChoice(question: string, choices: string[]): Promise<number
   const terminal = createInterface({ input: stdin, output: stdout });
   try {
     stdout.write(`${question}\n${choices.map((item, i) => `  ${i + 1}. ${item}`).join("\n")}\n`);
-    const answer = Number.parseInt(await terminal.question("> "), 10);
+    const answer = Number(await terminal.question("> "));
     if (!Number.isInteger(answer) || answer < 1 || answer > choices.length) {
       throw new Error("Invalid selection.");
     }
@@ -222,39 +241,27 @@ async function interactiveDatasecReview(review: { root: string; items: readonly 
 }
 
 async function interactiveInit(): Promise<InitInput> {
-  const modes: CraftMode[] = ["agent", "supervisor", "provider"];
-  const mode = modes[await promptChoice("How do you want to use Craft?", [
-    "Agent - Run a governed standalone model runtime",
-    "Supervisor - Configure execution hosts (automatic host drivers are not included yet)",
-    "Provider - Craft supplies capabilities to another Agent",
-  ])];
-  if (mode === "provider") return { mode };
-  if (mode === "supervisor") {
-    const selected = await promptChoice("Choose the first execution host:", [
-      "Codex CLI", "Claude Code", "Generic MCP host", "Configure later",
-    ]);
-    const hosts: InitInput["supervisorHosts"] = selected === 3 ? []
-      : [["codex-cli", "claude-code", "generic-mcp"][selected] as "codex-cli"];
-    return { mode, supervisorHosts: hosts };
-  }
+  const mode = "agent";
   const kinds: RuntimeKind[] = ["direct-api", "codex-cli", "claude-code", "unconfigured"];
-  const runtimeKind = kinds[await promptChoice("How should Craft Agent run models?", [
-    "Direct model API", "Use Codex CLI", "Use Claude Code", "Configure later",
-  ])];
+  const selected = await promptChoice("这次准备用什么？", [
+    "我有模型 API 地址和密钥", "本机 Codex CLI", "本机 Claude Code", "稍后配置", "只给其他工具提供 MCP 能力",
+  ]);
+  if (selected === kinds.length) return { mode: "provider" };
+  const runtimeKind = kinds[selected];
   if (runtimeKind !== "direct-api") return { mode, runtimeKind };
   const terminal = createInterface({ input: stdin, output: stdout });
   try {
-    const protocolAnswer = await terminal.question("Protocol (openai-compatible/anthropic): ");
-    const protocol = protocolAnswer.trim() as DirectProvider["protocol"];
+    const protocolAnswer = await terminal.question("协议（回车用 openai-compatible，或输入 anthropic）› ");
+    const protocol = (protocolAnswer.trim() || "openai-compatible") as DirectProvider["protocol"];
     if (!["openai-compatible", "anthropic"].includes(protocol)) {
       throw new Error("Unsupported provider protocol.");
     }
     const provider = {
       protocol,
-      name: (await terminal.question("Provider name: ")).trim(),
-      baseUrl: (await terminal.question("Base URL: ")).trim(),
-      model: (await terminal.question("Model: ")).trim(),
-      apiKeyEnv: (await terminal.question("API key environment variable (optional): ")).trim() || undefined,
+      name: (await terminal.question("给模型起个短名 › ")).trim(),
+      baseUrl: (await terminal.question("服务地址（不含密钥）› ")).trim(),
+      model: (await terminal.question("模型 ID › ")).trim(),
+      apiKeyEnv: (await terminal.question("密钥所在的环境变量名（默认 CRAFT_API_KEY，请勿粘贴密钥）› ")).trim() || undefined,
     };
     return { mode, runtimeKind, provider };
   } finally {
@@ -330,14 +337,17 @@ async function doctor(paths: ReturnType<typeof craftPaths>, owned?: CliRuntime):
     initialized: Boolean(config),
     data_root: paths.root,
   };
-  if (!config) return { ...result, activation, readiness, status: "needs_init", next: "craft init --mode agent --runtime direct-api ..." };
+  if (!config) return { ...result, activation, readiness, status: "needs_init", next: (await modelChoices(paths)).length ? 'craft model list' : 'craft init' };
   const runtime = config.runtime;
-  const provider = runtime.provider ? providerFromConfig(runtime.provider) : null;
+  const provider = runtime.provider ? await checkedProvider(runtime.provider, config, paths) : null;
+  const native = runtime.kind === 'codex-cli' || runtime.kind === 'claude-code';
+  const ready = config.activeMode === 'agent' && provider && credentialStatus(provider).configured;
+  const setup = native || provider ? 'craft auth status' : (await modelChoices(paths)).length ? 'craft model list' : 'craft init';
   return { ...result, runtime: runtime.kind, provider: provider ? { ...credentialStatus(provider), model: runtime.provider?.model } : null,
     storage: { database: store.paths.databaseFile, exists: await fileExists(store.paths.databaseFile) },
     activation, readiness,
-    status: runtime.kind === "direct-api" && provider && credentialStatus(provider).configured ? "ready" : "needs_configuration",
-    next: runtime.kind === "direct-api" ? "craft run --goal \"...\"" : "craft init --mode agent --runtime direct-api ..." };
+    status: ready ? 'ready' : native ? 'host_login_unverified' : 'needs_configuration',
+    next: ready ? 'craft exec "目标"' : setup };
 }
 
 /** Read only already-persisted Host proof; doctor never pretends config is execution. */
@@ -412,7 +422,7 @@ async function runStandalone(args: string[], paths: ReturnType<typeof craftPaths
   const goal = option(args, "--goal");
   const projectId = option(args, "--project") ?? "local";
   if (!resumeId && !goal?.trim()) throw new Error("run requires --goal <text> or --resume <dispatch_id> with --goal");
-  const provider = providerFromConfig(config.runtime.provider);
+  const provider = await checkedProvider(config.runtime.provider, config, paths);
   // A missing key otherwise surfaces as an opaque runtime verdict after the
   // session, dispatch and evidence rows are already written, so the user sees
   // "failed" with no idea what to fix. Check the credential before any of that.
@@ -463,9 +473,11 @@ async function runStandalone(args: string[], paths: ReturnType<typeof craftPaths
 }
 
 export async function main(args = process.argv.slice(2), launchAgentDependencies: LaunchAgentDependencies = {}): Promise<void> {
-  const productIndex = args.indexOf("--product");
-  const requested = option(args, "--product") ?? process.env.CRAFT_STORAGE_OWNER;
-  if (productIndex >= 0 && !option(args, "--product")) throw new Error("--product requires a capability owner");
+  const optionEnd = args.indexOf('--');
+  const flags = optionEnd < 0 ? args : args.slice(0, optionEnd);
+  const productIndex = flags.indexOf('--product');
+  const requested = option(flags, '--product') ?? process.env.CRAFT_STORAGE_OWNER;
+  if (productIndex >= 0 && !option(flags, '--product')) throw new Error('--product requires a capability owner');
   if (productIndex >= 0) args = args.filter((_, index) => index !== productIndex && index !== productIndex + 1);
 
   if (["storage-backup", "storage-restore"].includes(args[0] ?? "") && !args.includes("--help") && !args.includes("-h")) {
@@ -476,7 +488,9 @@ export async function main(args = process.argv.slice(2), launchAgentDependencies
     const backupOwner = requested === undefined ? undefined : STORAGE_OWNERS.find(owner => owner === requested);
     if (requested && !backupOwner) throw new Error("Unknown storage owner for backup");
     if (args[0] === "storage-restore" && productIndex >= 0) throw new Error("Storage restore uses the owner bound in its manifest; omit --product");
-    const manifest = args[0] === "storage-backup" ? backupOwner ? await backupOwnerStorage(craftPaths().root, backupOwner, output) : await backupStorage(craftPaths().root, output) : await restoreStorage(archive!, output);
+    const projects = args.flatMap((arg, index) => arg === '--snapshot-project' ? [args[index + 1] ?? ''] : []);
+    if (projects.length && (args[0] !== 'storage-backup' || !backupOwner)) throw new Error('--snapshot-project requires a Runtime or Codebase owner backup');
+    const manifest = args[0] === "storage-backup" ? backupOwner ? await backupOwnerStorage(craftPaths().root, backupOwner, output, projects) : await backupStorage(craftPaths().root, output) : await restoreStorage(archive!, output);
     stdout.write(`${JSON.stringify({ output, files: manifest.entries.length, schema: manifest.schema, original_root: manifest.source_root, owner: manifest.owner ?? null, external_references: manifest.external_references ?? [], revalidation_required: manifest.relocation?.revalidation_required ?? [], activation: args[0] === "storage-restore" ? manifest.owner ? manifest.external_references?.length ? "restored_owner_requires_external_owners_and_revalidation" : "restored_owner_ready; revalidate dependent formal proofs" : "staged_restore; place at original_root offline before starting Craft" : "backup_only" })}\n`);
     return;
   }
@@ -487,15 +501,61 @@ export async function main(args = process.argv.slice(2), launchAgentDependencies
   if (args[0] === "learning-worker" && !args.includes("--help") && !args.includes("-h")) {
     throw new Error("learning-worker requires the launch-agent subcommand");
   }
-  if (args.includes("--help") || args.includes("-h") || ["version", "paths"].includes(args[0] ?? "")) return dispatchMain(args);
+  if (flags.includes('--help') || flags.includes('-h') || args[0] === 'paths') return dispatchMain(args);
+  if (['version', '--version', '-v'].includes(args[0])) {
+    stdout.write(`${VERSION}\n`);
+    return;
+  }
   // `datasec` reads only local files and settings; opening the storage owner would add
   // seconds of startup to a review command that never touches it. An explicit owner still
   // goes through the normal ownership checks below.
   if (args[0] === "datasec" && requested === undefined) return dispatchMain(args);
   const paths = craftPaths();
+  if (["model", "provider", "auth"].includes(args[0])) {
+    if (requested && requested !== "runtime") throw new Error("模型配置属于 runtime，请勿指定其他 --product。");
+    stdout.write(`${await providerCommand(args, paths)}\n`);
+    return;
+  }
+  if ((args.length === 0 && stdin.isTTY && stdout.isTTY) || args[0] === "run") {
+    const config = await loadConfig(paths);
+    if (config?.activeMode === "agent" && config.runtime.kind !== "unconfigured") {
+      if (!args.length) args = ["chat"];
+      else if (config.runtime.kind !== "direct-api") {
+        if (args.length !== 3 || args[1] !== "--goal") throw new Error('原生客户端请使用 craft run --goal "目标" 或 craft exec。');
+        args = ["exec", "--json", "--", args[2]!];
+      }
+    } else if (!args.length && (!config || config.activeMode === 'agent')) {
+      const choices = await modelChoices(paths);
+      if (choices.length) {
+        const index = await promptChoice('本次对话用哪个模型？默认设置不变。', choices.map(item => `${item.id} · ${item.model} · ${item.baseUrl}`));
+        args = ['chat', '--model', choices[index].id];
+      }
+    }
+  }
   const inferred = args[0] === "notes" ? "notes" : args[0] === "self-evolution" ? "context" : "runtime";
   const hasSharedDatabase = [paths.databaseFile, paths.legacyDatabaseFile].some(path => lstatSync(path, { throwIfNoEntry: false })?.isFile());
   const owned = requested !== undefined || presentStorageOwners(paths.root).length > 0 || !hasSharedDatabase;
+  if (["exec", "chat", "sessions", "resume"].includes(args[0] ?? "")) {
+    try {
+      if (requested && requested !== "runtime") throw new Error("Agent commands require runtime storage");
+      if (args[0] === 'exec' && flags.includes('--probe')) {
+        if (!(args.length === 2 || args.length === 4 && args[2] === '--model') || args[1] !== '--probe') throw new Error('Invalid probe options');
+        stdout.write(`${JSON.stringify(await probeAgent(args[3]))}\n`);
+        return;
+      }
+      if (owned) {
+        const runtime = await openCapabilityService("runtime", { ...process.env, CRAFT_CONTEXT_MEMBERS: process.env.CRAFT_CONTEXT_MEMBERS ?? DEFAULT_RUNTIME_MEMBERS });
+        try { await agentCommand(runtime.service, args); } finally { runtime.close(); }
+      } else {
+        const store = await new CraftStore(paths).open();
+        try { await agentCommand(new CraftService(store), args); } finally { store.close(); }
+      }
+    } catch (error) {
+      const json = flags.includes('--json') || flags[0] === 'run';
+      reportAgentError(error, json, json ? stdout : process.stderr);
+    }
+    return;
+  }
   if (owned) {
     if (![undefined, "doctor", "run", "config", "mode", "semantic", "source", "capability", "task", "kit", "worker", "inbox", "home", "serve", "gui", "usage", "settings", "datasec", "codex", "claude", "host-run", "supervisor", "command", "adapter", "openapi", "migrate", "notes", "self-evolution", "init"].includes(args[0])) throw new Error(`Unknown command: ${args[0]}`);
     if (requested && requested !== inferred) throw new Error(`CLI ${args[0] ?? "home"} belongs to ${inferred}; --product ${requested} cannot own this command`);
@@ -527,10 +587,6 @@ async function dispatchMain(args: string[], owned?: CliRuntime, launchAgentDepen
   }
   if (args[0] === "paths") {
     stdout.write(`${JSON.stringify(paths, null, 2)}\n`);
-    return;
-  }
-  if (args[0] === "version") {
-    stdout.write(`${VERSION}\n`);
     return;
   }
   if (args[0] === "learning-worker" && args[1] === "launch-agent") {
@@ -827,24 +883,22 @@ async function dispatchMain(args: string[], owned?: CliRuntime, launchAgentDepen
     } finally { if (!owned) store.close(); }
     return;
   }
-  if (args[0] === "init") {
-    const input = args.length === 1 ? await interactiveInit() : nonInteractiveInit(args.slice(1));
-    stdout.write(`${JSON.stringify(await initializeConfig(input, paths), null, 2)}\n`);
+  if (args[0] === "init" && args.length > 1) {
+    const saved = await initializeCliConfig(nonInteractiveInit(args.slice(1)), paths);
+    stdout.write(`${JSON.stringify(publicConfig(saved), null, 2)}\n`);
     return;
   }
-  if (args.length > 0) throw new Error(`Unknown command: ${args[0]}`);
-  const config = await loadConfig(paths);
-  if (!config) {
-    stdout.write("Craft is not initialized. Let's configure it first.\n");
-    stdout.write(`${JSON.stringify(await initializeConfig(await interactiveInit(), paths), null, 2)}\n`);
-    return;
+  if (args.length && args[0] !== "init") throw new Error(`Unknown command: ${args.join(" ")}`);
+  let config = await loadConfig(paths);
+  if (args[0] === "init" || !config) {
+    if (!stdin.isTTY || !stdout.isTTY) throw new Error("非交互环境请使用 craft init --mode 或 craft provider add。");
+    config = await initializeCliConfig(await interactiveInit(), paths);
   }
-  stdout.write(`Craft mode: ${config.activeMode}\n`);
   stdout.write(config.activeMode === "agent"
-    ? "Agent mode is ready; run `craft run --goal \"...\"` to start the governed model loop.\n"
+    ? config.runtime.kind === "unconfigured" ? "需要模型时再运行 craft init。\n" : "运行 craft 开始对话，或用 craft exec 发送一个目标。\n"
     : config.activeMode === "supervisor"
-      ? `Configured hosts: ${config.supervisor.hosts.join(", ") || "none"}\n`
-      : "Provider mode is configured; connect through the Craft plugin or MCP server.\n");
+      ? `已配置客户端：${config.supervisor.hosts.join(", ") || "无"}\n`
+      : "已配置为能力提供方，可以从插件或 MCP 连接。\n");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {

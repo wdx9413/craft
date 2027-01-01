@@ -37,6 +37,22 @@ test("QuickJS call results preserve values and surface both structured and strin
   assert.throws(() => valueResult({ dump: () => "unused" }, {}), /returned no value/u);
 });
 
+test("loading the host engine does not consume the first Mod's execution budget", async t => {
+  const root = await mkdtemp(join(tmpdir(), "craft-mod-startup-"));
+  try {
+    await writeFile(join(root, "register.mjs"), `export function register(on) {
+      on("craft.input.submit@1", () => ({ kind: "continue" }));
+    }`);
+    t.mock.timers.enable({ apis: ["Date"], now: 10000 });
+    const event = "craft.input.submit@1";
+    const pending = executeModHook(root, { entry: "register.mjs", hooks: [{ event }] }, event, {}, 1000);
+    t.mock.timers.tick(1500); // Only the host's asynchronous engine load is in flight.
+    const result = await pending;
+    assert.deepEqual(result.value, { kind: "continue" });
+    assert.equal(result.elapsed_ms, 1500);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test("QuickJS module resolution rejects symlinks and empty Hook registrations safely", async () => {
   const root = await mkdtemp(join(tmpdir(), "craft-mod-module-resolution-"));
   try {

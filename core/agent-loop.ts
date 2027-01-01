@@ -49,6 +49,8 @@ export interface LoopState {
 export interface StepObservation {
   /** A digest of the externally observed world, not of the model's own summary. */
   progress_digest: string;
+  /** Only host-classified reads may repeat when the observed result changes. */
+  read_only?: boolean;
   action: string;
   args?: JsonObject;
   tokens?: number;
@@ -82,9 +84,24 @@ export function beginLoop(now: number): LoopState {
     stalled_steps: 0, last_action: null, last_action_digest: null, halt_reason: null, verdict: null };
 }
 
-/** Stable identity for one action, so calling the same tool with the same arguments twice is visible as a loop. */
+function hashAction(json: string): string {
+  return `sha256:${createHash("sha256").update(json).digest("hex")}`;
+}
+
+function actionIdentity(action: string, args: JsonObject = {}) {
+  // Project once with the original JSON rules for toJSON, omissions and array slots.
+  // stableDigest uses locale collation, which can tie distinct JSON keys such as é and e\u0301.
+  const serialized = JSON.stringify({ action, args });
+  const ordered = JSON.parse(serialized, (_key, value: unknown) => {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.keys(value).sort().map(key => [key, (value as JsonObject)[key]]));
+  });
+  return { digest: hashAction(JSON.stringify(ordered)), serialized };
+}
+
+/** Object key order is immaterial, but array order is part of the action. */
 export function actionDigest(action: string, args: JsonObject = {}): string {
-  return `sha256:${createHash("sha256").update(JSON.stringify({ action, args })).digest("hex")}`;
+  return actionIdentity(action, args).digest;
 }
 
 /**
@@ -127,11 +144,11 @@ export function observeStep(state: LoopState, limits: LoopLimits, step: StepObse
   if (!Number.isInteger(tokens) || tokens < 0) throw new Error("step tokens must be a non-negative integer");
   const steps = state.steps + 1;
   const tokensUsed = state.tokens_used + tokens;
-  const digest2 = step.args === undefined ? actionDigest(step.action) : actionDigest(step.action, step.args);
+  const { digest, serialized } = actionIdentity(step.action, step.args);
   const unchanged = state.progress_digest !== null && state.progress_digest === step.progress_digest;
   const stalled = unchanged ? state.stalled_steps + 1 : 0;
   const next: LoopState = { ...state, steps, tokens_used: tokensUsed, progress_digest: step.progress_digest,
-    stalled_steps: stalled, last_action: step.action, last_action_digest: digest2 };
+    stalled_steps: stalled, last_action: step.action, last_action_digest: digest };
 
   let reason: HaltReason | null = null;
   const elapsed = step.now - state.started_at;
@@ -139,7 +156,9 @@ export function observeStep(state: LoopState, limits: LoopLimits, step: StepObse
   else if (tokensUsed > limits.max_tokens) reason = "token_limit";
   else if (steps > limits.max_steps) reason = "step_limit";
   else if (stalled >= limits.no_progress_limit) reason = "no_progress";
-  else if (state.last_action_digest !== null && state.last_action_digest === digest2) reason = "repeated_action";
+  // Older checkpoints keep only the digest of the original, unsorted JSON.
+  else if ((step.read_only !== true || unchanged) && state.last_action === step.action &&
+    (state.last_action_digest === digest || state.last_action_digest === hashAction(serialized))) reason = "repeated_action";
   else if (budgetBand(next, limits) === "fuse") reason = "budget_fuse";
 
   if (reason) return { state: { ...next, status: "halted", halt_reason: reason }, halted: true, halt_reason: reason, band: budgetBand(next, limits) };

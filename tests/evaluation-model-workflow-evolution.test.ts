@@ -261,7 +261,8 @@ test("Knowledge classification tickets track the live candidate and keep result 
       profile_id: profile.id, profile_version: profile.version, purpose: "knowledge_scenario_classification", status: "ready_for_adapter", target: staleTarget,
     });
     const preExistingListedTickets = kernel.ticketList({ purpose: "knowledge_scenario_classification" }).tickets as JsonObject[];
-    assert.equal(preExistingListedTickets.length, 2, "only candidates whose current scope and Source resolve may be listed");
+    assert.deepEqual(preExistingListedTickets.map(item => item.id).sort(), [ticket.id, reviewedTicket.id, globalTicket.id].sort(),
+      "only live project, reviewed and global candidates with a matching source may be listed");
     assert.throws(() => kernel.ticketComplete({ ticket_id: ticket.id, result_digest: "bad" }), /SHA-256/u);
     const resultDigest = `sha256:${"a".repeat(64)}`;
     assert.throws(() => kernel.ticketComplete({ ticket_id: ticket.id, result_digest: resultDigest, trace_id: "missing-trace" }), /exact model and result Trace/u);
@@ -283,7 +284,8 @@ test("Knowledge classification tickets track the live candidate and keep result 
     assert.equal((completed.ticket as JsonObject).trace_id, traceId);
     const differentValidTrace = bindKnowledgeTrace(ticket, resultDigest, "trace-knowledge-ticket-alt");
     assert.throws(() => kernel.ticketComplete({ ticket_id: ticket.id, result_digest: resultDigest, trace_id: differentValidTrace }), /Trace conflicts/u);
-    assert.equal((kernel.ticketList({ purpose: "knowledge_scenario_classification" }).tickets as JsonObject[]).length, 1);
+    const remaining = kernel.ticketList({ purpose: "knowledge_scenario_classification" }).tickets as JsonObject[];
+    assert.deepEqual(remaining.map(item => item.id).sort(), [reviewedTicket.id, globalTicket.id].sort());
     f.store.create("evaluation_model_ticket", "not-ready-ticket", { purpose: "knowledge_scenario_classification", status: "needs_credential" });
     assert.throws(() => kernel.ticketComplete({ ticket_id: "not-ready-ticket", result_digest: resultDigest }), /not ready for completion/u);
     const reviewedTicketId = String(reviewedTicket.id);
@@ -589,6 +591,8 @@ test("Experience classification tickets bind one awaiting project request throug
       purpose: "evaluation", status: "ready_for_adapter", target: ticket.target });
     assert.equal((kernel.ticketList().tickets as JsonObject[]).some(item => item.id === "wrong-purpose-scenario-ticket"), false);
     assert.throws(() => kernel.ticketComplete({ ticket_id: ticket.id, result_digest: resultDigest }), /exact model and result Trace/u);
+    const other = join(f.root, 'other'); await mkdir(other);
+    f.service.scopeAliasBind({ scope_kind: 'project', scope_id: 'project:other', alias_kind: 'path', alias: other });
     assert.throws(() => f.store.save("experience_scenario_classification_request_ref", requestId, { ...f.store.find("experience_scenario_classification_request_ref", requestId), scope: "project:other" }), /cannot change storage scope/u);
     f.store.save("experience_scenario_classification_request_ref", requestId, { ...f.store.find("experience_scenario_classification_request_ref", requestId), scope, status: "classified", result_digest: resultDigest });
     assert.throws(() => kernel.ticketComplete({ ticket_id: ticket.id, result_digest: resultDigest, trace_id: traceId }), /exact model and result Trace/u,

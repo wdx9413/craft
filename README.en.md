@@ -1,6 +1,6 @@
-# Craft
+# Craft CLI
 
-Workbench/Desktop presentation has moved to the sibling `craft-workbench/` project. Core serves APIs without UI by default; desktop release automation is paused. See [presentation separation](docs/technical/modules/presentation-separation.md).
+Use `craft` in a terminal, `craft exec --json --read-only -` in a script, or `craft resume <sessionId>` to continue in the same directory. Craft Workbench is an independent desktop product. Its Desk can use a configured Craft CLI as an optional client. See [execution protocol](docs/technical/modules/cli-exec.md).
 
 > Current code version: v0.28.0 (unpublished candidate). Craft is a general work runtime for people and AI. The default `craft` plugin includes Knowledge, Memory, Capability discovery, Skill Quality, and Workflow Evolution behind one shared control plane; each remains available as an optional standalone component. Interactive tasks keep using the current app as their embedded host; the Codex Context plugin starts a read-only `gpt-6-luna` CLI call only when a learning ticket is waiting, at most once per poll. Knowledge requests use the CLI JSON Schema output constraint to keep responses structured.
 
@@ -8,11 +8,9 @@ Workbench/Desktop presentation has moved to the sibling `craft-workbench/` proje
 
 ## Product in brief
 
-Craft aims to be a shared digital workbench for people and AI: understand goals, organize capabilities, execute tasks, maintain results, and learn from verified work.
+Craft CLI takes a goal in your current directory and uses a model endpoint you choose or an installed native client. API credentials and client subscriptions are separate. Use `craft provider add`, `craft model list`, and `craft model use` to manage direct connections. `craft exec --probe` checks local configuration without sending a prompt. `craft exec --model magpie "Read sample.txt"` uses an existing route for this invocation only. Legacy inline keys are accepted only for loopback gateways.
 
-The product is intended for workers across video, sales, education, content creation, software engineering, and other fields. Domain extensions provide appropriate objects, views, tools, and acceptance criteria; users should not need programming knowledge to use the future workbench.
-
-The roadmap has two steps. Short term, Craft is a cross-host governance plugin layer: it plugs into hosts such as Codex CLI, Claude Code, and DeepSeek Harness through MCP/plugins and provides unified capability discovery, authorization gates, evidence chains, and evaluation gates, while execution stays inside the host. Long term, Craft aims to become an autonomous agent platform that carries its own conversation loop, schedules hosts, and improves through gated evaluation. Both steps share one kernel.
+The caller owns scheduling. A task sent from Workbench to Craft CLI uses the selected direct connection, not another native client. A returned answer is pending review. Measure human effort per independently accepted result, including failures and rework, before comparing tools.
 
 The current version keeps local directories as multiple Source Mounts while indexing identical content as one logical capability. Activation Plans and Resolution pin, recheck, and bound read-only capability content. Capability-bound Dispatches can provide that exact context to Codex CLI or Claude Code, then recheck it just before execution and fail closed on drift; this never executes a local Skill or grants extra tool or write permissions. A verification-driven iteration controller classifies independent acceptance as pass, bounded retry, environment/configuration block, or human handoff without granting extra write authority.
 
@@ -136,6 +134,6 @@ pnpm run typecheck
 pnpm test
 ```
 
-The test command enforces 100% line, function, and branch coverage. Coverage is calculated by the test runtime, never self-reported by a model.
+`pnpm test` runs affected tests and measures changed executable lines and branches against `HEAD`, including untracked files. Use `pnpm test -- --base main` to include branch commits, or `pnpm run test:full` for the release suite. The thresholds are 85%/75% for low risk, 90%/85% by default, 95%/90% for high risk and 100%/100% for critical changes such as access control and credential handling. Full regression runs and legacy whole-module reports are separate. The live model suite requires an explicit `pnpm run test:e2e`; check the selected gateway and cost before running it.
 
 See the [documentation index](docs/README.md) and [architecture](docs/architecture.en.md) for product direction, boundaries, and data models.

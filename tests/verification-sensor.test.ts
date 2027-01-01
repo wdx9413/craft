@@ -58,6 +58,10 @@ test("matches expected output as substring or pattern", () => {
   const contains = evaluateVerificationCheck({ kind: "output_contains", name: "n", expected_substring: "BUILD OK", observed_output: "step 1\nBUILD OK\n" });
   assert.equal(contains.verdict, "passed");
   assert.equal(contains.reason, "substring_present");
+  const exact = (observed_output: string) => evaluateVerificationCheck({ kind: 'output_contains', name: 'indent', expected_substring: '    return 1;\n', observed_output });
+  assert.equal(exact('return 1;\n').verdict, 'failed');
+  assert.equal(exact('    return 1;').verdict, 'failed');
+  assert.equal(exact('    return 1;\n').verdict, 'passed');
   assert.equal(evaluateVerificationCheck({ kind: "output_contains", name: "n", expected_substring: "BUILD OK", observed_output: "step 1" }).verdict, "failed");
   // Empty output is a real observation, not a missing one.
   assert.equal(evaluateVerificationCheck({ kind: "output_contains", name: "n", expected_substring: "x", observed_output: "" }).verdict, "failed");

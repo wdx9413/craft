@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { AutonomyKernel } from "./autonomy.ts";
+import { resolveCodexExecutable } from "./infrastructure/codex-executable.ts";
 import { CraftStore, type JsonObject } from "./infrastructure/store.ts";
 import { HostProcessCleanupError, executeHostProcess, type HostDriver, type HostExecutionRequest, type HostExecutionResult, type HostExecutor, type HostOutputObserver, type HostSandbox } from "./host-driver.ts";
 import { text } from "./validation.ts";
@@ -40,7 +41,7 @@ export class CodexHostKernel implements HostDriver {
   readonly host = "codex-cli";
   readonly dispatchKind = "codex_dispatch";
   readonly store: CraftStore; executor: CodexExecutor;
-  constructor(store: CraftStore, executor: CodexExecutor = executeCodex) { this.store = store; this.executor = executor; }
+  constructor(store: CraftStore, executor: CodexExecutor = request => executeCodex({ ...request, executable: resolveCodexExecutable() })) { this.store = store; this.executor = executor; }
 
   prepare(args: JsonObject): JsonObject {
     const task = this.store.get("task", text(args.task_id, "task_id")); const prompt = text(args.prompt, "prompt");

@@ -1,16 +1,29 @@
-# Craft
+# Craft CLI
 
-> 当前代码版本：v0.28.0（尚未发布）。Craft 是面向人和 AI 的通用工作运行时：知识、记忆、能力发现、质量评测与 Workflow 演进都由同一 Runtime 实现，并以 MCP 对外提供；默认 `craft` 插件只是将 Skill、MCP 配置和 bundle 打包给 Codex。它们共享同一套状态、策略、Receipt、评测与安全边界，也可按需作为独立 MCP 产品使用。交互式工作继续复用当前 App 作为 Embedded Host；Codex Context 插件只会在出现待处理学习票据时启动只读的 `gpt-6-luna` CLI 调用，每轮最多一次；Knowledge 请求会通过 CLI 的 JSON Schema 输出约束保持响应结构。
+在项目目录打开终端，用自己选的模型查问题、核对文件或继续上次的工作。需要修改时先看清范围；拿到答复后，仍可按原要求验收。
+
+当前代码版本：v0.28.0（开发中）。下文说明当前源码，不代表已安装的发行版。
 
 [中文](README.md) | [English](README.en.md)
 
 ## 简版产品介绍
 
-Craft 的产品目标是一个人和 AI 共同工作的数字工作台：理解目标、组织能力、执行任务、维护成果，并从经过验证的工作中积累经验。
+想在当前目录里查一件事，直接用 CLI。要同时管理多个项目、安排定期检查或换工具复核，用独立的 Craft Workbench。两者可以分开安装。已有其他 AI 客户端的用户也可以只用插件。
 
-产品面向视频、销售、教育、内容创作、研发等各行业工作者。你可以提出目标、组织资料与工具、一起完成和修改成果，并把有效方法留作下次使用；专业对象和界面由领域扩展提供，不要求所有用户采用编程工作方式。
+```sh
+craft init
+craft exec "查一下导出逻辑，空表会不会丢表头？给出文件和依据。"
+craft sessions
+```
 
-产品路线分两步：**短期做跨宿主治理插件层**——以 MCP/插件形式接入 Codex CLI、Claude Code、DeepSeek Harness 等宿主，提供统一的能力发现、授权门禁、证据链与评测门禁，执行仍发生在宿主内，Craft 只治理不越权；**长期做自主 Agent 平台**——由 Craft 直接承载对话循环、调度宿主并依靠评测门禁自我改进。两个阶段共用同一套内核。
+配置好后，直接输入 `craft` 开始对话。以前配过网关，先用 `craft model list` 找到配置名。比如 `craft exec --model magpie "读一下 sample.txt"` 只在本次使用 `magpie`，不改默认选择。
+
+脚本可以从标准输入发送目标，用 `craft exec --json --read-only -` 收取结果。`needs_review` 表示有结果可看，不代表已通过验收。
+
+[配置模型和续聊](docs/quickstart.md) · [工作台接入](docs/technical/modules/cli-exec.md) · [产品分工](docs/product/delegation.md) · [领域模型](docs/domain/delegated-work.md)
+
+<details>
+<summary>运行时、扩展与历史能力说明</summary>
 
 当前版本提供的是 TypeScript/Node.js CLI、插件内核、本地维护 Worker、回环 Workbench 和本地 Supervisor。能力目录可以作为多个 Source Mount 保留；相同内容的镜像只形成一个逻辑能力供检索选择，同时保留所有来源、实际选中的实例和优先级。同一声明身份而内容不同的能力会形成显式冲突，绝不静默覆盖。Activation Plan 与 Resolution 会固定、复核并有界加载只读能力内容；新的跨宿主 Dispatch 可把这份内容精确绑定给 Codex CLI、Claude Code 或 DeepSeek Harness，并在执行前再次检查上下文摘要，变化即失败关闭。它不会自动执行本地 Skill，也不会增加工具或写入权限。验证驱动迭代控制器把独立验收结果分类为通过、有限重试、环境/配置阻塞或人工交接；它不把 Agent 自述当作验收，也不自动扩大写入权限。任务图可按依赖组织探索、制作、验证、复核和交付节点，但不替代现有 Runtime 自动派发 Agent。
 
@@ -33,7 +46,7 @@ Sandbox 能力采用“声明、诊断、黑盒一致性验证、精确版本票
 - 数据属于用户：默认写入 `~/.craft_data`，不污染业务项目。API Key 只保存环境变量名，不保存密钥值。
 - 可修改、可掌控：目标体验包括局部编辑、版本对比与执行控制；沙箱按实际后端能力提供保证，文件恢复与外部操作补偿分别处理。
 
-## 当前版本已经实现
+## 运行时已有能力（部分仅供旧接口和扩展使用）
 
 - 多能力目录管理、真实路径解析、目录引用/符号链接处理和增量扫描。
 - Skill frontmatter 解析、SQLite 关键词候选检索和按需读取；搜索结果不携带完整正文。当前 Node 无 FTS5 时使用持久化内容的关键词排序降级。
@@ -103,6 +116,8 @@ v0.9.10–v0.10.2 还提供声明范围内的文件快照、本地事务记录�
 
 向量检索不是必需依赖。短期本地库优先使用零配置检索；需要时可显式配置兼容 OpenAI Embeddings 协议的服务，并与关键词结果融合。
 
+</details>
+
 ## 安装
 
 要求 Node.js 23 或更高版本。用户不需要安装 Python。
@@ -111,8 +126,8 @@ v0.9.10–v0.10.2 还提供声明范围内的文件快照、本地事务记录�
 
 ```bash
 npm install -g github:wdx9413/craft
+craft --help
 craft init
-craft semantic configure --provider-name local --base-url https://embedding.example/v1 --model text-embedding --api-key-env EMBEDDING_API_KEY
 ```
 
 开发者使用 pnpm：
@@ -126,13 +141,11 @@ pnpm test
 
 ## 三种使用方式
 
-1. Provider（当前主线，跨宿主治理插件层）：Craft 通过 MCP/插件接入 Codex CLI、Claude Code、DeepSeek Harness 等宿主，提供能力发现、任务延续、Workflow、证据、授权与评测门禁；执行仍发生在宿主内，Craft 只治理、不越权。
-2. Supervisor（规划形态）：未来由 Craft 调度 Codex、Claude Code 或其他 Host；当前版本已有可并发领取、依赖阻断和失败换路的编排状态机与 Host Run 生命周期，但还没有自动通用 Host Driver。
-3. Agent：当前版本已提供受限的独立模型循环与 Provider 传输；它仍不是 Codex/Claude 的完全替代品，写入、外部效果和高风险操作继续由 Host/Policy/Approval 控制。
+1. 终端独立使用：选一个 API 端点，或通过已有的 Codex CLI、Claude Code 执行。用 `craft model list` 查看直连模型，`craft model use <id>` 切换。订阅和 API 凭据分开管理。
+2. 工作台调用：由工作台选执行端。选择 Craft CLI 仅使用直连模型，不会再派给其他客户端。其他客户端照常独立工作。
+3. 给已有工具提供能力：按需连接 MCP 或安装插件。`provider` 和 `supervisor` 仍可通过 `craft init --mode` 显式选择。重新初始化前先核对原配置。
 
-三者共用同一内核，Provider 阶段积累的授权、证据与评测数据是后续自主化的基础。
-
-首次运行 `craft init` 目前仍会选择模式。规划中的普通用户入口将从目标和资料开始，把技术模式移到高级设置，此引导尚未改造。配置、SQLite 数据库、索引、日志和备份都位于 `~/.craft_data`；也可用 `CRAFT_DATA_DIR` 指定另一目录。
+数据默认在 `~/.craft_data`，可用 `CRAFT_DATA_DIR` 指定隔离目录。
 
 ## 接入 Codex
 
@@ -153,7 +166,7 @@ codex plugin add craft@craft-marketplace
 
 插件只读取 `plugins/craft/` 中的 manifest、`craft-route` Skill 和两个单文件 MCP bundle；不会把源码、桌面应用、适配器包或 source map 复制进插件缓存。`skills/craft` 与 `skills/craft-clarify` 可作为独立可选包安装，但这样不会自动获得 MCP 数据层。
 
-Workbench/Desktop 展示源码已迁到同级 `craft-workbench/`，核心默认不提供页面，桌面自动发布暂停。核心 Skill/MCP 与四个子能力继续独立使用。详见 [展示层拆分说明](docs/technical/modules/presentation-separation.md)。
+桌面版由 `craft-workbench` 独立构建和发布。`craft serve` 默认只提供本地接口。旧 Web 页面需要显式挂载，见[迁移记录](docs/technical/modules/presentation-separation.md)。
 
 ## 接入 Claude Code
 
@@ -211,7 +224,7 @@ pnpm run typecheck
 pnpm test
 ```
 
-测试命令同时强制行、函数和分支覆盖率为 100%。覆盖率是测试工具确定性计算的结果，不由模型自报。
+`pnpm test` 默认比较工作区和 `HEAD`，包含新增文件。先看选了哪些测试，用 `pnpm test -- --list`；分支上的提交要一起测，用 `pnpm test -- --base main`。清单关联、同名测试、直接导入该模块的运行时测试和改动过的测试合并去重。日常测试不调用真实模型，联调另用 `pnpm run test:e2e`，运行前先核对模型和费用。按 Git 增量核对可执行行与分支。低风险 85% / 75%，常规 90% / 85%，高风险 95% / 90%。授权、凭据、隔离和敏感外发等关键路径仍要求 100% / 100%。没有覆盖数据不能算通过。`pnpm run test:full` 保留全套回归和发布检查，`pnpm run test:coverage` 单独运行整模块诊断。
 
 用 `craft semantic status` 查看当前状态；`craft semantic disable` 会立即回到纯关键词检索。配置只保存端点、模型和环境变量名，不保存 API Key。MCP 也提供只读的 `craft_semantic_status`；`craft_capability_search` 和默认路由会在语义服务就绪时自动使用混合检索。
 

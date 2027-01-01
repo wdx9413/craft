@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import type { JsonObject } from "./infrastructure/store.ts";
 import { text } from "./validation.ts";
 import { digestJson } from "./digest.ts";

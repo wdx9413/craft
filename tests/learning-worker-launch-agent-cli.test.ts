@@ -44,7 +44,7 @@ test("CLI routes every LaunchAgent lifecycle command and supports resume as star
       assert.deepEqual(JSON.parse(writes.pop() ?? "null"), {
         install: { status: "installed", plist_path: join(home, "Library", "LaunchAgents", "com.craft.learning-worker.plist") },
         status: { installed: true, loaded: true, plist_path: join(home, "Library", "LaunchAgents", "com.craft.learning-worker.plist"), reason: null,
-          held_out_adapter_configured: false, program_memory_designs_configured: false },
+          held_out_adapter_configured: false, experience_evaluator_adapter_configured: false, program_memory_designs_configured: false },
         start: { status: "already_running" }, resume: { status: "already_running" }, stop: { status: "stopped" },
         upgrade: { status: "already_current", plist_path: join(home, "Library", "LaunchAgents", "com.craft.learning-worker.plist") },
         uninstall: { status: "uninstalled" },

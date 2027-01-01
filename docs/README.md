@@ -2,7 +2,11 @@
 
 本目录以两套文档为主：简洁的产品文档和稍详细的技术方案。README 介绍产品与当前使用方法；研究证据放在独立的 `research/`，仓库外 `TT.md` 是早期讨论记录，不是理解当前产品的前置条件。
 
-**第一次接触 Craft？** 先读 [总览：受控 Agent 工作运行时](introduction.zh-CN.md)，再读 [快速入门（5 分钟）](quickstart.md)：安装、挂载能力目录、接入宿主、跑通一次最小闭环，并附概念地图和最小术语表。
+第一次使用请看[终端快速入门](quickstart.md)。想知道为什么要做独立的 CLI，先看[人还得忙多久](product/delegation.md)。
+
+- [工作交给谁，怎样继续和验收](domain/delegated-work.md)
+- [工作台与 CLI 的调用协议](technical/modules/cli-exec.md)
+- [早期运行时设计](introduction.zh-CN.md)
 
 ## 产品文档
 

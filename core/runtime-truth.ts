@@ -25,7 +25,9 @@ function clean(value: Json): Json {
   if (typeof value === "string") return value.replace(/(?:api[_-]?key|authorization|cookie|password|secret|token)["']?\s*[:=]\s*(?:bearer\s+)?(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;}]+)/giu, "[REDACTED]");
   if (Array.isArray(value)) return value.map(clean);
   if (value && typeof value === "object") return Object.fromEntries(Object.entries(value)
-    .filter(([key]) => !/(?:api[_-]?key|authorization|cookie|password|secret|token)/iu.test(key))
+    .filter(([key, item]) => !/(?:api[_-]?key|authorization|cookie|password|secret|token)/iu.test(key) ||
+      (/^(?:tokens_used|max_tokens|input_tokens|output_tokens|cache_read_tokens|cache_write_tokens|reasoning_tokens)$/u.test(key)
+       && typeof item === 'number' && Number.isSafeInteger(item) && item >= 0))
     .map(([key, item]) => [key, clean(item)]));
   return value;
 }
@@ -74,6 +76,10 @@ export function parseToolCalls(payload: JsonObject): ParsedToolCall[] {
  */
 export const MAX_TOOL_RESULT_CHARS = 8_000;
 
+function failedToolResult(result: JsonObject): boolean {
+  return Object.hasOwn(result, "error") || result.ok === false || result.success === false || result.status === "failed";
+}
+
 export function truncateToolResult(result: JsonObject, maxChars = MAX_TOOL_RESULT_CHARS): JsonObject {
   const originalChars = JSON.stringify(result).length;
   const sanitizer = new Sanitizer(resolveDatasecPolicy({ allRules: true }).rules, () => "[REDACTED]");
@@ -83,7 +89,8 @@ export function truncateToolResult(result: JsonObject, maxChars = MAX_TOOL_RESUL
   // The head is kept rather than the tail: ids, names and summaries lead. What
   // was dropped is stated rather than hidden, so a model can ask for a narrower
   // view instead of guessing at content it can no longer see.
-  return { truncated: true, original_chars: originalChars, kept_chars: maxChars, head: encoded.slice(0, maxChars) };
+  return { truncated: true, original_chars: originalChars, kept_chars: maxChars, head: encoded.slice(0, maxChars),
+    ...(failedToolResult(safe) ? { error: "truncated" } : {}) };
 }
 
 export function toolResultMessage(callId: string, result: JsonObject): ConversationMessage {
@@ -110,6 +117,26 @@ export interface CompactConversationOptions {
   summarize?: (messages: ConversationMessage[]) => string;
 }
 
+// A call id is local to one assistant turn. A later turn may legitimately reuse it.
+function completeExchange(assistant: ConversationMessage, replies: ConversationMessage[]): boolean {
+  const calls = assistant.tool_calls;
+  if (assistant.role !== "assistant" || !Array.isArray(calls) || calls.length !== replies.length) return false;
+  const pending = new Set(calls.map(call => (call as { id?: unknown } | null)?.id));
+  return replies.every(reply => typeof reply.tool_call_id === "string" && reply.tool_call_id.trim() && pending.delete(reply.tool_call_id));
+}
+
+function goalExcerpt(message: ConversationMessage): string {
+  const sanitizer = new Sanitizer(resolveDatasecPolicy({ allRules: true }).rules, () => "[REDACTED]");
+  return String(clean(sanitizer.text(String(message.content)))).trim().split(/[\r\n]/u, 1)[0]!.slice(0, 160);
+}
+
+function omittedResult(content: string | null): string {
+  // Plain text and unknown outcomes carry no assertion about success.
+  let result: JsonObject | null;
+  try { result = JSON.parse(String(content)); } catch { result = null; }
+  return result && failedToolResult(result) ? '{"omitted":true,"error":"omitted"}' : '{"omitted":true}';
+}
+
 export function compactConversation(
   messages: ConversationMessage[],
   maxCharsOrOptions: number | CompactConversationOptions = 32_000,
@@ -121,50 +148,99 @@ export function compactConversation(
   const budget = options.budget?.maxTokens ?? 32_000;
   if (!Array.isArray(messages) || !messages.length) throw new Error("messages must contain at least one item");
   if (!Number.isInteger(budget) || budget < 256) throw new Error("the compaction budget must be at least 256 tokens");
-  const total = messages.reduce((sum, item) => sum + estimate(String(item.content ?? "")), 0);
-  if (total <= budget) return { messages, compacted: false, omitted: 0, summary_digest: digestJson(messages) };
+  // Tool declarations can carry large arguments even when the assistant's content is null.
+  const hasTools = messages.some(m => m.role === "tool" || m.tool_calls?.length);
+  const cost = (m: ConversationMessage) => estimate(hasTools ? `${JSON.stringify(m)},` : String(m.content ?? ""));
+  const capacity = budget - (hasTools ? estimate("[") : 0);
+  const costs = messages.map(cost);
+  const turns = [];
+  for (let start = 0; start < messages.length;) {
+    const first = messages[start]!;
+    let end = start + 1;
+    if (first.role === "assistant") while (messages[end]?.role === "tool") end++;
+    const items = messages.slice(start, end);
+    const exchange = first.role === "tool" || !!first.tool_calls?.length || items.length > 1;
+    const valid = !exchange || completeExchange(first, items.slice(1));
+    const tokens = items.reduce((sum, _, i) => sum + costs[start + i]!, 0);
+    turns.push({ id: String(start), content: "", start, items, valid, tokens });
+    start = end;
+  }
+  if (turns.every(turn => turn.valid) && turns.reduce((sum, turn) => sum + turn.tokens, 0) <= capacity) {
+    return { messages, compacted: false, omitted: 0, summary_digest: digestJson(messages) };
+  }
 
-  // The selection is `compact()`'s, with the transcript's two inputs: the first system message is
-  // protected rather than ranked (a conversation's constraints must not compete with its task
-  // state), and 65% of the budget is reserved for a contiguous recent suffix. This used to be a
-  // third independent implementation of the same budget arithmetic.
-  const systemIndex = messages.findIndex((item) => item.role === "system");
-  const first = messages[0];
-  const spansProtectedSystem = systemIndex === 0;
-  const segments = messages.map((item, index) => ({
-    id: String(index),
-    role: item.role,
-    content: String(item.content ?? ""),
-  }));
-  const outcome = compact({
-    segments,
-    max_tokens: budget,
-    estimate,
-    // Only a *leading* system message can be protected by id here, because the protected text is
-    // re-emitted first and a system message in the middle would silently move to the front. The
-    // original loop had the same constraint implicitly, by counting `system` against the tail
-    // budget; naming it makes the assumption checkable.
-    protect: spansProtectedSystem ? ["0"] : [],
-    tail_share: 0.65,
-    ...(options.summarize ? { summarize: (elided) => options.summarize!(elided.map((segment) => messages[Number(segment.id)]!)) } : {}),
-  });
+  // Protected messages still cost tokens. Keep the current goal in its original position.
+  const system = messages[0]!.role === "system" ? turns[0] : undefined;
+  const goal = turns.findLast(turn => turn.items[0]!.role === "user");
+  const pinned = new Set(system ? [system] : []);
+  const brief = hasTools ? "History omitted. Do not assume tool outcomes or replay calls." : "Compacted";
+  const note: ConversationMessage = { role: "system", content: "Omitted" };
+  const minimum = cost(note);
+  let available = capacity - (system?.tokens ?? 0);
+  if (available < minimum) throw new Error("Context budget cannot fit protected messages and an omission notice");
+  if (goal && goal.tokens + minimum <= available) { pinned.add(goal); available -= goal.tokens; }
+  if (cost({ ...note, content: brief }) <= available) note.content = brief;
+  // Reserve space for a readable note, except when in-place markers alone can explain the loss.
+  const latest = turns.at(-1)!;
+  const onlyExchange = turns.length === pinned.size + 1 && latest.valid && latest.items.length > 1;
+  const oversizedGoal = goal && !pinned.has(goal);
+  let room = available - cost(note);
+  if (oversizedGoal) room = 0;
+  else if (onlyExchange) room = available;
+  else if (!hasTools) room = Math.min(room, Math.floor(available * 0.65));
 
+  // Give the latest exchange a chance to fit as a whole. Replace only the largest
+  // payloads, never invent replies or copy result text into a higher-trust message.
+  const shortened: ConversationMessage[] = [];
+  if (room > 0 && latest.valid && latest.items.length > 1 && latest.tokens > room) {
+    const replies = latest.items.slice(1).map((item, index) => ({ item, index: index + 1, tokens: costs[latest.start + index + 1]! }));
+    for (const { item, index, tokens } of replies.sort((a, b) => b.tokens - a.tokens)) {
+      const marker = { ...item, content: omittedResult(item.content) };
+      const saved = tokens - cost(marker);
+      if (saved <= 0) continue;
+      latest.items[index] = marker;
+      shortened.push(item);
+      latest.tokens -= saved;
+      if (latest.tokens <= room) break;
+    }
+  }
+
+  const candidates = turns.filter(turn => turn.valid && !pinned.has(turn));
+  const outcome = room > 0 ? compact({ segments: candidates, max_tokens: room, tail_share: 0.65 }) : { kept: [], tokens: 0 };
   const kept = new Set(outcome.kept);
-  const system = systemIndex >= 0 && kept.has(String(systemIndex)) ? [messages[systemIndex]!] : [];
-  // The tail is the kept suffix, and it must be a suffix for `omitted` to describe one span: the
-  // policy's contiguous-reservation stage guarantees it, and a hole would mean a segment was
-  // protected in the middle, which `spansProtectedSystem` has already excluded.
-  const tail = messages.filter((_, index) => index !== systemIndex && kept.has(String(index)));
-  const omitted = outcome.elided.length;
-  const middle = messages.filter((_, index) => outcome.elided.includes(String(index)));
-  // Rule-based elision ran first; the summariser is the second stage. A caller that provides one
-  // (typically a small model) gets a readable note; one that does not gets the deterministic digest
-  // form from the policy. Both are honest about what was removed.
-  const summary = options.summarize
-    ? options.summarize(middle)
-    : `Compacted ${omitted} earlier turns; retain only their digest for replay: ${digestJson(middle)}`;
-  const note: ConversationMessage = { role: "system", content: summary };
-  return { messages: [...system, note, ...tail], compacted: true, omitted, summary_digest: digestJson(summary) };
+  const retained: ConversationMessage[] = [];
+  const dropped: ConversationMessage[] = [];
+  for (const turn of turns) {
+    if (pinned.has(turn) || kept.has(turn.id)) retained.push(...turn.items);
+    else dropped.push(...messages.slice(turn.start, turn.start + turn.items.length));
+  }
+  const omittedResults = kept.has(latest.id) ? shortened : [];
+  const omitted = dropped.length + omittedResults.length;
+  let evidence: string | ConversationMessage[] = dropped;
+  if (dropped.length) {
+    if (oversizedGoal) {
+      // Even a summary that fits must not replace the only user message with a system instruction.
+      note.role = "user";
+      let excerpt = goalExcerpt(goal.items[0]!);
+      while (excerpt && cost({ ...note, content: `${excerpt}… [omitted]` }) > available) {
+        excerpt = excerpt.slice(0, Math.floor(excerpt.length / 2));
+      }
+      if (!excerpt) throw new Error("Context budget cannot fit the current goal");
+      const detail = `Compacted ${dropped.length} turn(s); asked: ${excerpt}… [omitted]; digest ${digestJson(dropped)}`;
+      note.content = cost({ ...note, content: detail }) <= available ? detail : `${excerpt}… [omitted]`;
+    } else {
+      const summary = options.summarize ? options.summarize(dropped) : `Compacted ${dropped.length} earlier turns; digest ${digestJson(dropped)}`;
+      const content = hasTools ? `${brief} ${summary}` : summary;
+      if (options.summarize && dropped.some(m => m.role === 'user')) note.role = 'user';
+      if (cost({ ...note, content }) <= available - outcome.tokens) {
+        note.content = content;
+        evidence = content;
+      }
+    }
+    retained.splice(system ? 1 : 0, 0, note);
+  }
+  return { messages: retained, compacted: true, omitted,
+    summary_digest: digestJson(omittedResults.length ? [...dropped, ...omittedResults] : evidence) };
 }
 
 /**
@@ -173,26 +249,25 @@ export function compactConversation(
  * A bare digest tells a model nothing it can act on, and spending a second model
  * call to summarise would double the price of every compaction. So the note is
  * built from facts already present in the transcript -- what the turns asked for,
- * which actions ran -- and carries the digest alongside, so the elided text stays
+ * which actions were proposed -- and carries the digest alongside, so the elided text stays
  * exactly referenceable even though it is out of the window.
  */
 export function summarizeConversation(messages: ConversationMessage[]): string {
-  const firstLine = (value: string): string => value.split(/[\r\n]/u)[0]!.trim().slice(0, 160);
   const asked = messages
     .filter((message) => message.role === "user" && typeof message.content === "string" && message.content.trim())
-    .slice(0, 2)
-    .map((message) => firstLine(String(message.content)));
+    .slice(-2)
+    .map(goalExcerpt);
   const actions = new Set<string>();
   for (const message of messages) {
-    if (!Array.isArray(message.tool_calls)) continue;
+    if (message.role !== "assistant" || !Array.isArray(message.tool_calls)) continue;
     for (const call of message.tool_calls as Array<{ function?: { name?: unknown } }>) {
       const name = call?.function?.name;
-      if (typeof name === "string" && name) actions.add(name);
+      if (typeof name === "string" && /^[\w.-]+$/u.test(name)) actions.add(name);
     }
   }
   const parts: string[] = [];
   if (asked.length) parts.push(`asked: ${asked.join(" | ")}`);
-  if (actions.size) parts.push(`actions: ${[...actions].sort().join(", ")}`);
+  if (actions.size) parts.push(`proposed actions: ${[...actions].sort().join(", ")}`);
   parts.push(`digest ${digestJson(messages)}`);
   return `Compacted ${messages.length} earlier turn(s); ${parts.join("; ")}`;
 }

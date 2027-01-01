@@ -5,7 +5,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { beginLoop, budgetBand, chargeTurn, completeLoop, defineLoopLimits, failLoop, loopSummary, observeStep } from "../core/agent-loop.ts";
 import { InternalHostDriver, parseAction } from "../core/internal-host-driver.ts";
-import { PROVIDER_CATALOG, buildChatRequest, credentialStatus, createFetchTransport, defineProvider, parseChatResponse, priceModelUsage,
+import { estimateTokens } from "../core/token-budget.ts";
+import { type ChatMessage, PROVIDER_CATALOG, buildChatRequest, credentialStatus, createFetchTransport, defineProvider, parseChatResponse, priceModelUsage,
   providerFromConfig, publicProvider, publicModel, selectModel, specFromConfig, specsFromModels, unconfiguredTransport, type ChatRequest, type ChatResult,
   type ModelProviderSpec, type ModelTransport } from "../core/model-gateway.ts";
 import { craftPaths } from "../core/infrastructure/paths.ts";
@@ -270,6 +271,35 @@ test("the default transport refuses instead of pretending to run", async () => {
     messages: [{ role: "user", content: "hi" }] })), /set DEMO_API_KEY/);
 });
 
+test('loopback inline credentials match transport readiness but cannot follow a remote URL', async () => {
+  const model = { id:'magpie',name:'Magpie',protocol:'openai-compatible' as const,baseUrl:'http://127.0.0.1:3425/v1',model:'group/free',apiKeyEnv:'LOCAL_FIXTURE',apiKey:'offline-sentinel',supportsTools:true };
+  const local = specFromConfig(model);
+  assert.equal(credentialStatus(local, {}).configured,true);
+  assert.equal(publicModel(model, {}).configured,true);
+  assert.equal(JSON.stringify(publicModel(model, {})).includes(model.apiKey),false);
+  assert.throws(()=>specFromConfig({...model, baseUrl:'https://remote.invalid/v1'}),/loopback/u);
+  const moved={...local,base_url:'https://remote.invalid/v1'};
+  const transport=createFetchTransport({env:{},fetchImpl:async()=>{ throw new Error('unexpected network'); }});
+  assert.equal(credentialStatus(moved,{}).configured,false);
+  await assert.rejects(transport.complete(moved,buildChatRequest(moved,{model:model.model,messages:[{role:'user',content:'hi'}]})),/not configured/u);
+});
+
+test('filtered, partial and unfinished tool replies never complete or trigger another billed request', async () => {
+  for (const spec of [openaiSpec(), anthropicSpec()]) {
+    const anthropic = spec.protocol === 'anthropic';
+    for (const reason of anthropic ? ['max_tokens','refusal','tool_use'] : ['length','content_filter','tool_calls']) {
+      const requests: string[] = [];
+      const transport = createFetchTransport({env:{[spec.api_key_env]:'fixture'},fetchImpl:async url=>{
+        requests.push(String(url));
+        return Response.json(anthropic ? {content:[{type:'text',text:'partial'}],stop_reason:reason}
+          : {choices:[{message:{content:'partial'},finish_reason:reason}]});
+      }});
+      await assert.rejects(transport.complete(spec, buildChatRequest(spec,{model:'m',messages:[{role:'user',content:'go'}]})), /finish|Incomplete/u);
+      assert.deepEqual(requests, [spec.base_url + spec.chat_path]);
+    }
+  }
+});
+
 test("the built-in fetch transport authenticates, parses, retries, and fails closed", async () => {
   const openai = openaiSpec();
   assert.ok(createFetchTransport());
@@ -277,6 +307,7 @@ test("the built-in fetch transport authenticates, parses, retries, and fails clo
   let calls = 0;
   const transport = createFetchTransport({ env: { DEMO_API_KEY: "secret" }, maxAttempts: 2, timeoutMs: 100,
     fetchImpl: async (url, init) => {
+      assert.equal(init?.redirect, "error", "never follow a model endpoint redirect with task content");
       requests.push({ url: String(url), authorization: new Headers(init?.headers).get("authorization") }); calls += 1;
       if (calls === 1) return new Response("busy", { status: 503 });
       return new Response(JSON.stringify({ model: "demo-std", choices: [{ message: { content: "ok" } }], usage: { prompt_tokens: 1, completion_tokens: 2 } }), { status: 200 });
@@ -301,10 +332,14 @@ test("the built-in fetch transport authenticates, parses, retries, and fails clo
     fetchImpl: async () => new Response("not-json", { status: 200 }) }).complete(openai, buildChatRequest(openai, { model: "m", messages: [{ role: "user", content: "x" }] })), /valid JSON/);
   await assert.rejects(createFetchTransport({ env: { DEMO_API_KEY: "x" }, maxAttempts: 1, maxResponseBytes: 1_024,
     fetchImpl: async () => new Response("x".repeat(2_000), { status: 200 }) }).complete(openai, buildChatRequest(openai, { model: "m", messages: [{ role: "user", content: "x" }] })), /exceeded/);
-  let abortedCalls = 0;
-  const retryAfterAbort = createFetchTransport({ env: { DEMO_API_KEY: "x" }, maxAttempts: 2,
-    fetchImpl: async () => { abortedCalls += 1; if (abortedCalls === 1) throw new DOMException("timeout", "AbortError"); return new Response(JSON.stringify({ choices: [{ message: { content: "recovered" } }] }), { status: 200 }); } });
-  assert.equal((await retryAfterAbort.complete(openai, buildChatRequest(openai, { model: "m", messages: [{ role: "user", content: "x" }] }))).text, "recovered");
+  let connectCalls = 0;
+  const retryBeforeConnect = createFetchTransport({ env: { DEMO_API_KEY: "x" }, maxAttempts: 2,
+    fetchImpl: async () => {
+      if (++connectCalls === 1) throw new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } });
+      return new Response(JSON.stringify({ choices: [{ message: { content: "recovered" } }] }));
+    } });
+  assert.equal((await retryBeforeConnect.complete(openai, buildChatRequest(openai, { model: "m", messages: [{ role: "user", content: "x" }] }))).text, "recovered");
+  assert.equal(connectCalls, 2);
   let retryAfterCalls = 0;
   const retryAfterTransport = createFetchTransport({ env: { DEMO_API_KEY: "x" }, maxAttempts: 2,
     fetchImpl: async () => { retryAfterCalls += 1; return retryAfterCalls === 1
@@ -317,10 +352,13 @@ test("the built-in fetch transport authenticates, parses, retries, and fails clo
       ? new Response("busy", { status: 503, headers: { "retry-after": "later" } })
       : new Response(JSON.stringify({ choices: [{ message: { content: "fallback" } }] }), { status: 200 }); } });
   assert.equal((await invalidRetryAfterTransport.complete(openai, buildChatRequest(openai, { model: "m", messages: [{ role: "user", content: "x" }] }))).text, "fallback");
-  let rudeCalls = 0;
-  const rudeRetry = createFetchTransport({ env: { DEMO_API_KEY: "x" }, maxAttempts: 2,
-    fetchImpl: async () => { rudeCalls += 1; if (rudeCalls === 1) throw "temporary"; return new Response(JSON.stringify({ choices: [{ message: { content: "rude-recovered" } }] }), { status: 200 }); } });
-  assert.equal((await rudeRetry.complete(openai, buildChatRequest(openai, { model: "m", messages: [{ role: "user", content: "x" }] }))).text, "rude-recovered");
+  for (const error of ["temporary", new DOMException("timeout", "AbortError"), new TypeError("socket closed", { cause: { code: "UND_ERR_SOCKET" } })]) {
+    let calls = 0;
+    const uncertain = createFetchTransport({ env: { DEMO_API_KEY: "x" }, maxAttempts: 2,
+      fetchImpl: async () => { calls++; throw error; } });
+    await assert.rejects(uncertain.complete(openai, buildChatRequest(openai, { model: "m", messages: [{ role: "user", content: "x" }] })), /temporary|timeout|socket closed/u);
+    assert.equal(calls, 1);
+  }
   assert.throws(() => createFetchTransport({ timeoutMs: 99 }), /timeoutMs/);
   assert.throws(() => createFetchTransport({ maxAttempts: 0 }), /maxAttempts/);
   assert.throws(() => createFetchTransport({ maxResponseBytes: 1 }), /maxResponseBytes/);
@@ -370,6 +408,44 @@ test("fetch transport bounds streamed response bytes and stops on overflow", asy
   await assert.rejects(broken.complete(spec, request), /stream failed/u);
 });
 
+test("fetch transport never resends a request after a broken response body or a long Retry-After", async () => {
+  const spec = openaiSpec();
+  const request = buildChatRequest(spec, { model: "demo-std", messages: [{ role: "user", content: "hi" }] });
+  for (const status of [200, 401, 503]) {
+    let calls = 0;
+    const transport = createFetchTransport({ env: { DEMO_API_KEY: "test" }, fetchImpl: async () => {
+      calls++;
+      return new Response(new ReadableStream<Uint8Array>({
+        start(c) { c.enqueue(new TextEncoder().encode('{"choices":[')); },
+        pull(c) { c.error(new Error("body interrupted")); },
+      }), { status });
+    } });
+    await assert.rejects(transport.complete(spec, request), /body interrupted/u);
+    assert.equal(calls, 1);
+  }
+  for (const retryAfter of ["10.001", new Date(Date.now() + 60_000).toUTCString()]) {
+    let calls = 0;
+    const transport = createFetchTransport({ env: { DEMO_API_KEY: "test" }, fetchImpl: async () => {
+      calls++;
+      return new Response("busy", { status: 429, headers: { "retry-after": retryAfter } });
+    } });
+    await assert.rejects(transport.complete(spec, request), /HTTP 429/u);
+    assert.equal(calls, 1);
+  }
+});
+
+test("fetch transport does not replay an unanswered POST at its own deadline", async () => {
+  const spec = openaiSpec();
+  const request = buildChatRequest(spec, { model: "demo-std", messages: [{ role: "user", content: "hi" }] });
+  let calls = 0;
+  const transport = createFetchTransport({ env: { DEMO_API_KEY: "test" }, timeoutMs: 100, fetchImpl: async (_url, init) => {
+    calls++;
+    return new Promise<Response>((_resolve, reject) => init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason)));
+  } });
+  await assert.rejects(transport.complete(spec, request), /timed out after 100ms/u);
+  assert.equal(calls, 1);
+});
+
 test("fetch transport propagates cancellation and never retries after it", async () => {
   const spec = openaiSpec();
   const request = buildChatRequest(spec, { model: "demo-std", messages: [{ role: "user", content: "hi" }] });
@@ -383,7 +459,7 @@ test("fetch transport propagates cancellation and never retries after it", async
       });
       if (phase === "late-response") { controller.abort(); return new Response(JSON.stringify({ choices: [{ message: { content: "late" } }] })); }
       if (phase === "backoff") { setImmediate(() => controller.abort()); return new Response("busy", { status: 429, headers: { "retry-after": "5" } }); }
-      if (phase === "error-backoff") { setImmediate(() => controller.abort()); throw new Error("network"); }
+      if (phase === "error-backoff") { setImmediate(() => controller.abort()); throw new Error("network", { cause: { code: "EAI_AGAIN" } }); }
       throw new Error("pre-cancelled request reached fetch");
     } });
     if (phase === "before") controller.abort();
@@ -631,6 +707,51 @@ test("the internal host invokes a whitelisted action and stops on a repeated one
   } finally { f.store.close(); await rm(f.root, { recursive: true, force: true }); }
 });
 
+test("only a host-known read may make progress by repeating with changed results", async () => {
+  for (const action of ["workspace_read", "task_checkpoint"]) {
+    const f = await store();
+    try {
+      const task = f.store.create("task", "repeat", { title: "t", goal: "g" });
+      const input = JSON.stringify({ action, args: { read_only: true } });
+      let revision = 0;
+      const driver = new InternalHostDriver(f.store, { providers: [openaiSpec()], transport: transportOf([input, input, "finished"]),
+        invokeAction: () => ({ revision: ++revision }) });
+      const prepared = driver.prepare({ task_id: task.id, prompt: "go" });
+      const executed = await driver.execute({ dispatch_id: (prepared.dispatch as JsonObject).id, prompt: "go" });
+      const loop = (executed.receipt as JsonObject).loop as JsonObject;
+      assert.equal(revision, 2);
+      assert.equal(loop.status, action === "workspace_read" ? "completed" : "halted");
+    } finally { f.store.close(); await rm(f.root, { recursive: true, force: true }); }
+  }
+});
+
+test("a rejected model completion retains reported usage but never exposes or runs partial actions", async () => {
+  for (const reason of ['length', 'tool_calls', 'content_filter']) {
+    const f = await store();
+    try {
+      const task = f.store.create('task', 'cut-short', { title:'test', goal:'g' });
+      const spec = openaiSpec();
+      const usage = reason === 'content_filter' ? {prompt_tokens:3} : {prompt_tokens:3,completion_tokens:4};
+      let calls = 0;
+      const actions: string[] = [];
+      const transport = createFetchTransport({env:{DEMO_API_KEY:'test'},fetchImpl:async () => {
+        calls++;
+        return Response.json({usage, choices:[{finish_reason:reason, message:{content:'{"action":"private-action"}'}}]});
+      }});
+      const driver = new InternalHostDriver(f.store, { providers:[spec], transport, invokeAction: action => { actions.push(action); return {}; } });
+      const prepared = driver.prepare({ task_id: task.id, prompt:'go' });
+      const { receipt } = await driver.execute({ dispatch_id:(prepared.dispatch as JsonObject).id, prompt:'go' }) as {receipt:JsonObject};
+      assert.equal(receipt.status, 'failed');
+      assert.equal(calls, 1);
+      assert.deepEqual(actions, []);
+      assert.doesNotMatch(JSON.stringify(receipt), /private-action/u);
+      assert.equal(receipt.usage_complete, reason !== 'content_filter');
+      assert.deepEqual(receipt.usage, reason === 'content_filter' ? null : { input_tokens:3, output_tokens:4 });
+      assert.equal((receipt.loop as JsonObject).tokens_used, reason === 'content_filter' ? 0 : 7);
+    } finally { f.store.close(); await rm(f.root, { recursive:true, force:true }); }
+  }
+});
+
 test("the internal host fails closed when the transport or dispatch misbehaves", async () => {
   const f = await store();
   try {
@@ -870,6 +991,113 @@ test("every tool call a turn proposes is executed and every id is answered", asy
       .filter((message) => message.role === "tool").map((message) => message.tool_call_id);
     assert.deepEqual(echoed, ["call-1", "call-2"]);
   } finally { f.store.close(); await rm(f.root, { recursive: true, force: true }); }
+});
+
+async function toolContinuations(turns: string[][], outcome: (action: string, turn: number) => JsonObject, maxContextTokens?: number) {
+  const f = await store();
+  const prompt = "Compare the two reports";
+  const sent: ChatMessage[][] = [];
+  const dispatched: string[] = [];
+  try {
+    const task = f.store.create("task", "compact-tools", { title: "t", goal: prompt });
+    const driver = new InternalHostDriver(f.store, { providers: [openaiSpec()], env: {},
+      transport: { complete: async (_provider, request) => {
+        const turn = sent.length;
+        sent.push(request.body.messages as ChatMessage[]);
+        const calls = turns[turn];
+        return { model: "fake", usage: null, text: calls ? "" : "done",
+          tool_calls: calls?.map(id => ({ id, type: "function", function: { name: id, arguments: JSON.stringify({ turn }) } })) };
+      } },
+      invokeAction: (action, args) => { dispatched.push(action); return outcome(action, Number(args.turn)); } });
+    const dispatch = { dispatch_id: "compact-tools", prompt };
+    driver.prepare({ ...dispatch, task_id: task.id, limits: maxContextTokens ? { max_context_tokens: maxContextTokens } : {} });
+    const run = await driver.execute(dispatch);
+    assert.equal((run.receipt as JsonObject).status, "completed");
+    assert.equal((await driver.execute(dispatch)).idempotent, true);
+    assert.deepEqual(dispatched, turns.flat());
+    assert.equal(sent.length, turns.length + 1);
+    for (const messages of sent) {
+      assert.deepEqual(messages.filter(m => m.role === "user").map(m => m.content), [prompt]);
+      assert.ok(estimateTokens(JSON.stringify(messages)) <= (maxContextTokens ?? 32_000));
+    }
+    return sent.slice(1);
+  } finally { f.store.close(); await rm(f.root, { recursive: true, force: true }); }
+}
+
+for (const [size, ids, limit] of [[20, ["a", "b"], 256], [1200, ["a", "b"], 256], [6800, ["a", "b", "c", "d", "e"], undefined]] as const) {
+  test(`tool continuation preserves all replies with ${size} characters per large result`, async () => {
+    const [messages] = await toolContinuations([[...ids]], action => ({ action, token: "private-result",
+      value: limit && action === "b" ? "small" : (limit ? "x" : "字").repeat(size) }), limit);
+    const group = messages.filter(m => m.role !== "system" && m.role !== "user");
+    assert.deepEqual(group[0]?.tool_calls?.map(call => call.id), ids);
+    assert.deepEqual(group.slice(1).map(m => m.tool_call_id), ids);
+    const results = group.slice(1).map(m => JSON.parse(m.content!));
+    assert.equal(results.filter(r => r.omitted === true).length, size === 20 ? 0 : 1);
+    for (const [i, result] of results.entries()) {
+      if (result.omitted) assert.deepEqual(result, { omitted: true });
+      else assert.deepEqual(result, { action: ids[i], value: limit && i === 1 ? "small" : (limit ? "x" : "字").repeat(size) });
+    }
+    assert.doesNotMatch(JSON.stringify(messages), /private-result/u);
+  });
+}
+
+test("tool continuation keeps errors and matches reused ids only within their own turn", async () => {
+  const [first, second] = await toolContinuations([["a", "b"], ["a", "b"]], (action, turn) => {
+    if (turn === 0 && action === "a") throw new Error(`denied ${"x".repeat(1200)} token=private-error`);
+    if (turn === 1 && action === "b") throw new Error("refused token=private-error");
+    return { turn, value: "z".repeat(turn ? 260 : 400) };
+  }, 256);
+  const failure = JSON.parse(first.find(m => m.tool_call_id === "a")!.content!);
+  assert.equal(failure.omitted, true);
+  assert.ok(failure.error);
+  assert.equal(failure.ok, undefined);
+  assert.deepEqual(second.flatMap(m => m.tool_calls ?? []).map(c => JSON.parse(c.function.arguments).turn), [1, 1]);
+  assert.deepEqual(second.filter(m => m.role === "tool").map(m => m.tool_call_id), ["a", "b"]);
+  assert.equal(JSON.parse(second.find(m => m.tool_call_id === "a")!.content!).turn, 1);
+  assert.match(second.find(m => m.tool_call_id === "b")!.content!, /refused/u);
+  assert.doesNotMatch(JSON.stringify([first, second]), /private-error/u);
+});
+
+test("tool continuation retains the failure of a result already truncated by the host", async () => {
+  const [messages] = await toolContinuations([["read"]], () => { throw new Error("denied " + "x".repeat(9000)); }, 256);
+  const reply = messages.find(m => m.tool_call_id === "read")!;
+  assert.deepEqual(JSON.parse(reply.content!), { omitted: true, error: "omitted" });
+});
+
+test("tool continuation on resume drops history stripped of call ids without replaying it", async () => {
+  const f = await store();
+  try {
+    const task = f.store.create("task", "resume-tools", { title: "t", goal: "compare" });
+    const dispatch = { dispatch_id: "resume-tools", prompt: "compare" };
+    const sent: ChatMessage[][] = [];
+    const actions: string[] = [];
+    const driver = new InternalHostDriver(f.store, { providers: [openaiSpec()], env: {},
+      transport: { complete: async (_spec, request) => {
+        sent.push(request.body.messages as ChatMessage[]);
+        return { text: "done", model: "fake", usage: null };
+      } }, invokeAction: action => { actions.push(action); return {}; } });
+    const prepared = driver.prepare({ ...dispatch, task_id: task.id });
+    f.store.save(driver.dispatchKind, dispatch.dispatch_id, { ...(prepared.dispatch as JsonObject), status: "running" });
+    f.store.create("internal_session", "session_resume-tools", { messages: [
+      { role: "user", content: dispatch.prompt }, { role: "assistant", content: "", tool_calls_digest: "digest-only" },
+      { role: "tool", content: '{"ok":true,"value":"unpaired-output"}' },
+    ] });
+    const run = await driver.execute({ ...dispatch, resume: true });
+    assert.equal((run.receipt as JsonObject).status, "completed");
+    assert.deepEqual(actions, []);
+    assert.equal(sent.length, 1);
+    assert.deepEqual(sent[0].map(m => m.role), ["system", "user"]);
+    assert.match(sent[0][0].content!, /omitted/iu);
+    assert.equal(sent[0][1].content, dispatch.prompt);
+    assert.doesNotMatch(JSON.stringify(sent), /unpaired-output/u);
+  } finally { f.store.close(); await rm(f.root, { recursive: true, force: true }); }
+});
+
+test("tool continuation omits an entire exchange when even the declarations cannot fit", async () => {
+  const ids = Array.from({ length: 14 }, (_, i) => `search_${i}`);
+  const [messages] = await toolContinuations([ids], action => ({ action, value: "x".repeat(200) }), 256);
+  assert.deepEqual(messages.filter(m => m.tool_calls || m.role === "tool"), []);
+  assert.match(messages.find(m => m.role === "system")!.content!, /omitted/iu);
 });
 
 test("a refused action is answered to the model instead of ending the run", async () => {

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { craftPaths } from "../core/infrastructure/paths.ts";
 import { CraftStore, type JsonObject } from "../core/infrastructure/store.ts";
-import { MAX_TOOL_RESULT_CHARS, compactConversation, createWorkNote, exportOtlp, parseSseFrames, parseToolCalls, standardizeTrace, toOtlpTrace, toolResultMessage, traceCorrelation, truncateToolResult } from "../core/runtime-truth.ts";
+import { MAX_TOOL_RESULT_CHARS, compactConversation, createWorkNote, exportOtlp, parseSseFrames, parseToolCalls, standardizeTrace, summarizeConversation, toOtlpTrace, toolResultMessage, traceCorrelation, truncateToolResult, type ConversationMessage } from "../core/runtime-truth.ts";
 import { RuntimeTruthKernel } from "../core/runtime-truth-kernel.ts";
 import { CraftService } from "../core/service.ts";
 import { McpServer } from "../core/mcp.ts";
@@ -102,6 +102,124 @@ test("compaction is governed by a token budget and can stage a real summary", ()
   const legacy = compactConversation(long, {});
   assert.equal(legacy.compacted, false);
   assert.throws(() => compactConversation(long, { budget: { estimate: tokens, maxTokens: 1 } }), /at least 256/u);
+});
+
+test("compaction never infers a tool result from a missing, duplicate or unrelated id", () => {
+  const call = { id: "a", type: "function", function: { name: "lookup", arguments: '{"query":"private-argument"}' } };
+  const assistant: ConversationMessage = { role: "assistant", content: null, tool_calls: [call] };
+  const reply: ConversationMessage = { role: "tool", tool_call_id: "a", content: '{"ok":true,"value":"private-output"}' };
+  const goal: ConversationMessage = { role: "user", content: "current objective" };
+  const invalid: ConversationMessage[][] = [
+    [assistant], [reply], [assistant, { ...reply, tool_call_id: "b" }], [assistant, reply, reply],
+    [{ ...assistant, tool_calls: [call, call] }, reply, reply], [{ ...assistant, tool_calls: [null] }, reply],
+    [assistant, { role: "tool", content: "missing id" }], [assistant, goal, reply],
+    [{ ...assistant, tool_calls: [{ ...call, id: " " }] }, { ...reply, tool_call_id: " " }],
+  ];
+  const orphan = compactConversation([reply]);
+  assert.deepEqual(orphan.messages.map(m => m.role), ["system"]);
+  assert.equal(orphan.omitted, 1);
+  for (const group of invalid) {
+    const result = compactConversation([...group, goal], { summarize: summarizeConversation });
+    assert.equal(result.compacted, true);
+    assert.equal(result.messages.at(-1), goal);
+    assert.equal(result.messages.some(m => m.role === "tool" || m.tool_calls), false);
+    assert.match(result.messages[0]!.content!, /omitted/iu);
+    assert.doesNotMatch(JSON.stringify(result.messages), /private-argument|private-output|"ok"|success/iu);
+  }
+});
+
+test("compaction accounts for arguments even when the tool reply is already smaller than an omission marker", () => {
+  const result = compactConversation([
+    { role: "user", content: "objective" },
+    { role: "assistant", content: null, tool_calls: [{ id: "x", function: { name: "find", arguments: JSON.stringify({ q: "private-input".repeat(100) }) } }] },
+    { role: "tool", tool_call_id: "x", content: "{}" },
+  ], 256);
+  assert.deepEqual(result.messages.map(m => m.role), ["system", "user"]);
+  assert.equal(result.omitted, 2);
+  assert.doesNotMatch(JSON.stringify(result), /private-input/u);
+});
+
+test("compaction preserves error evidence, plain outputs and the input when several replies must shrink", () => {
+  const contents = ["plain text", '{"ok":false,"x":"', '{"success":false,"x":"', '{"status":"failed","x":"'];
+  const calls = contents.map((_, i) => ({ id: String(i), function: { name: "read", arguments: "{}" } }));
+  const messages: ConversationMessage[] = [
+    { role: "user", content: "current objective" }, { role: "assistant", content: null, tool_calls: calls },
+    ...contents.map((prefix, i) => ({ role: "tool" as const, tool_call_id: String(i), content: prefix + "x".repeat(1000) + '"}' })),
+  ];
+  const original = structuredClone(messages);
+  const result = compactConversation(messages, 800);
+  assert.equal(result.omitted, 4);
+  assert.deepEqual(result.messages.slice(2).map(m => JSON.parse(m.content!)), [
+    { omitted: true }, ...Array(3).fill({ omitted: true, error: "omitted" }),
+  ]);
+  assert.deepEqual(messages, original);
+  assert.equal(compactConversation(result.messages, 800).compacted, false);
+});
+
+test("compaction notes describe proposals without treating them as completed or leaking assignments", () => {
+  const note = summarizeConversation([
+    { role: "user", content: "first question" }, { role: "user", content: "earlier goal" },
+    { role: "user", content: "current goal password=private-value" },
+    { role: "assistant", content: null, tool_calls: [{ function: { name: "read" } }, { function: { name: "token=private-tool" } }] },
+  ]);
+  assert.match(note, /current goal/u);
+  assert.match(note, /proposed actions: read/u);
+  assert.doesNotMatch(note, /private-value|private-tool/u);
+});
+
+test("compaction charges the leading system, current goal and a single bounded summary", () => {
+  const system = { role: "system" as const, content: "s".repeat(80) };
+  const goal = { role: "user" as const, content: "current objective ".repeat(6) };
+  const earlier = { role: "user" as const, content: "earlier ".repeat(50) };
+  let summaries = 0;
+  const result = compactConversation([system, earlier, goal, { role: "assistant", content: "a".repeat(150) }], {
+    budget: { estimate: value => value.length, maxTokens: 256 },
+    summarize: dropped => { summaries++; assert.ok(dropped.includes(earlier)); return "long summary ".repeat(100); },
+  });
+  assert.equal(summaries, 1);
+  assert.equal(result.messages[0], system);
+  assert.ok(result.messages.includes(goal));
+  assert.ok(result.messages.reduce((sum, m) => sum + m.content!.length, 0) <= 256);
+  assert.match(result.messages[1]!.content!, /compacted|omitted/iu);
+});
+
+test("compaction fits a minimal notice next to a nearly full goal and refuses to discard a mandatory system", () => {
+  const goal = { role: "user" as const, content: "g".repeat(247) };
+  const result = compactConversation([{ role: "assistant", content: "earlier reply" }, goal, { role: "assistant", content: "tiny" }], 256);
+  assert.equal(result.messages.at(-1), goal);
+  assert.ok(result.messages.reduce((sum, m) => sum + m.content!.length, 0) <= 256);
+  assert.throws(() => compactConversation([{ role: "system", content: "s".repeat(300) }, goal], 256), /budget/u);
+  assert.throws(() => compactConversation([{ role: "system", content: "s".repeat(248) }, goal], 256), /current goal/u);
+  const nearFull = compactConversation([{ role: "user", content: "verify totals " + "g".repeat(240) }, { role: "assistant", content: "done" }], 256);
+  assert.match(nearFull.messages[0]!.content!, /verify totals.*omitted/u);
+  assert.ok(nearFull.messages[0]!.content!.length <= 256);
+});
+
+test("a compactable summary cannot promote user text into a system instruction", () => {
+  const options = { budget: { maxTokens: 512, estimate: (s: string) => s.length }, summarize: summarizeConversation };
+  const goal = { role: 'user' as const, content: 'check totals\n' + 'x'.repeat(600) };
+  const result = compactConversation([goal], options);
+  assert.equal(result.messages[0]!.role, 'user');
+  assert.match(result.messages[0]!.content!, /check totals/u);
+  const history = compactConversation([goal, { role: 'user', content: 'current objective' }], options);
+  assert.doesNotMatch(JSON.stringify(history.messages.filter(m => m.role === 'system')), /check totals/u);
+});
+
+test("tool results preserve safe token counters but never text or credentials under similar names", () => {
+  const data = { tokens_used: 7, max_tokens: 20, token: 5, private_token: 8,
+    nested: [{ input_tokens: 'secret', cached_tokens: -1, output_tokens: 0, reasoning_tokens: 0.5, cache_read_tokens: 10 }] };
+  assert.deepEqual(truncateToolResult(data), { tokens_used: 7, max_tokens: 20, nested: [{ output_tokens: 0, cache_read_tokens: 10 }] });
+});
+
+test("compaction preserves the current objective even when its full text cannot fit", () => {
+  const result = compactConversation([
+    { role: "system", content: "s".repeat(100) },
+    { role: "user", content: "verify totals password=private-value " + "g".repeat(400) },
+    { role: "assistant", content: "tiny" },
+  ], { budget: { estimate: value => value.length, maxTokens: 256 }, summarize: summarizeConversation });
+  assert.match(JSON.stringify(result.messages), /verify totals/u);
+  assert.doesNotMatch(JSON.stringify(result.messages), /private-value/u);
+  assert.ok(result.messages.reduce((sum, m) => sum + m.content!.length, 0) <= 256);
 });
 
 test("OTLP export validates endpoint and accepts an injected transport", async () => {

@@ -188,7 +188,9 @@ test("Fresh or candidate-only Experience produces an empty Context contribution"
   try {
     procedure(f.store, { id: "candidate", title: "Candidate", trigger: "anything", lifecycle: "candidate" });
     assert.deepEqual(await f.contribution.contribute(request("anything")), { member: "experience", items: [], receipt_id: "experience_contribution_none", omitted_count: 0,
-      diagnostics: { scoped_procedure_count: 1, has_draft: false, routeable_count: 0, candidate_count: 1, runbook_candidate_count: 0, reason: "no_promoted_release", next_tool: "craft_experience_graph_inspect", next_action: "diagnose", execution_started: false } });
+      diagnostics: { scoped_procedure_count: 1, has_draft: false, routeable_count: 0, candidate_count: 1, runbook_candidate_count: 0,
+        insight_candidate_count: 0, unavailable_sources: [], partial: false, reason: "no_promoted_release",
+        next_tool: "craft_experience_graph_inspect", next_action: "diagnose", execution_started: false } });
     const empty = await f.contribution.contribute({ ...request("anything"), scope_id: "empty" });
     assert.equal((empty.diagnostics as JsonObject).reason, "no_accessible_procedure_in_scope");
     ensureProjectScope(f.store, "project:draft-only");

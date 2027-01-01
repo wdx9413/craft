@@ -10,11 +10,48 @@
     "functions": 100,
     "branches": 100
   },
+  "incremental": {
+    "core/cli.ts": { "risk": "critical", "tests": ["tests/cli-entrypoint.test.ts", "tests/cli-agent.test.ts", "tests/cli-providers.test.ts"] },
+    "core/cli-providers.ts": { "risk": "critical" },
+    "core/interfaces/cli-agent.ts": { "risk": "critical" },
+    "core/interfaces/cli-tools.ts": { "risk": "critical" },
+    "core/interfaces/mcp/owned-storage.ts": { "risk": "critical", "tests": ["tests/owned-component-storage.test.ts", "tests/cli-agent.test.ts"] },
+    "core/application/craft-service.ts": { "risk": "critical", "tests": ["tests/cli-tools.test.ts"] },
+    "core/internal-host-driver.ts": { "risk": "critical" },
+    "core/model-gateway.ts": { "risk": "critical" },
+    "core/runtime-truth.ts": { "risk": "critical", "tests": ["tests/runtime-truth.test.ts", "tests/model-gateway.test.ts"] },
+    "core/agent-loop.ts": { "risk": "high", "tests": ["tests/agent-loop.test.ts", "tests/model-gateway.test.ts", "tests/internal-task-host.test.ts"] },
+    "core/mod-runtime-sandbox.ts": { "risk": "critical", "tests": ["tests/mod-runtime.test.ts", "tests/internal-task-host.test.ts"] },
+    "core/verification-sensor.ts": { "risk": "high", "tests": ["tests/cli-dialog.test.ts"] },
+    "core/storage-backup.ts": { "risk": "critical" },
+    "core/owner-history-codebase.ts": { "risk": "critical" },
+    "core/owner-history-rebase.ts": { "risk": "critical", "tests": ["tests/owner-storage-backup.test.ts"] },
+    "core/runtime-completion.ts": { "risk": "critical", "tests": ["tests/cli-tools.test.ts", "tests/issue-34-markdown-resume.test.ts"] },
+    "core/workspace.ts": { "risk": "critical", "tests": ["tests/cli-tools.test.ts", "tests/remaining-branch-cases.test.ts"] },
+    "core/codex-driver.ts": { "risk": "high" },
+    "core/host-driver.ts": { "risk": "high" },
+    "scripts/ci/check-version.ts": { "risk": "high", "tests": ["tests/cli-marketplace.test.ts"] },
+    "scripts/ci/check-cli-marketplace.ts": { "risk": "high", "tests": ["tests/cli-marketplace.test.ts"] },
+    "scripts/coverage/uncovered-ranges.ts": { "risk": "low" },
+    "scripts/coverage/test-changed.ts": { "tests": ["tests/coverage-incremental.test.ts"] }
+  },
   "type_only": [
     "core/application/actions/handler-types.ts",
     "core/interfaces/mcp/handler-types.ts"
   ],
   "groups": [
+    {
+      "name": "cli-providers",
+      "include": ["core/cli-providers.ts"],
+      "tests": ["tests/cli-providers.test.ts"],
+      "branches": true
+    },
+    {
+      "name": "cli-agent",
+      "include": ["core/interfaces/cli-agent.ts", "core/interfaces/cli-tools.ts"],
+      "tests": ["tests/cli-agent.test.ts", "tests/cli-dialog.test.ts", "tests/cli-tools.test.ts"],
+      "branches": true
+    },
     {
       "name": "coverage-gate-select",
       "include": [
@@ -563,6 +600,8 @@
       ],
       "tests": [
         "tests/model-gateway.test.ts",
+        "tests/cli-dialog.test.ts",
+        "tests/issue-35-project-correction.test.ts",
         "tests/internal-task-host.test.ts",
         "tests/internal-loop-coverage.test.ts",
         "tests/internal-loop-dispatchable.test.ts",

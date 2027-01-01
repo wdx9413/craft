@@ -10,7 +10,8 @@ import {
   buildChatRequest as buildSharedChatRequest,
   parseChatResponse,
   defineProvider,
-  credentialStatus,
+  credentialStatus as sharedCredentialStatus,
+  isLoopbackBaseUrl,
   selectModel,
   priceModelUsage,
   publicProvider,
@@ -42,7 +43,17 @@ import {
 
 export type { ModelProtocol };
 export type { ModelTier, ModelProviderSpec, ContextCacheSpec, ChatMessage, ChatToolCall, ChatToolDefinition, ChatRequest, ChatResult, ContextCacheLayout, ModelTransport, AttestationMode } from "craft-common-base/model-compat";
-export { defineProvider, credentialStatus, selectModel, priceModelUsage, publicProvider, parseChatResponse };
+export { defineProvider, selectModel, priceModelUsage, publicProvider, parseChatResponse };
+
+// Keep readiness and transport in sync without ever copying local credentials into the environment.
+function apiKey(spec: ModelProviderSpec, env: NodeJS.ProcessEnv) {
+  return env[spec.api_key_env]?.trim() || (isLoopbackBaseUrl(spec.base_url) && spec.local_api_key?.trim());
+}
+
+export function credentialStatus(spec: ModelProviderSpec, env: NodeJS.ProcessEnv = process.env) {
+  const status = sharedCredentialStatus(spec, env);
+  return spec.host_managed_auth ? status : { ...status, configured: !!apiKey(spec, env) };
+}
 export { MODEL_PROVIDER_CATALOG as PROVIDER_CATALOG };
 
 const NO_CONTEXT_CACHE: ContextCacheSpec = { mode: "none", requires_exact_prefix: false, usage_fields: "none" };
@@ -91,6 +102,7 @@ function cacheSpec(provider: string, baseUrl: string, value: unknown): ContextCa
 
 /** Build a provider spec from a user-configured model entry. */
 export function specFromConfig(model: CraftModelConfig): ModelProviderSpec {
+  if (model.apiKey !== undefined && !isLoopbackBaseUrl(model.baseUrl)) throw new Error('Inline credentials require a loopback gateway');
   const chatPath = model.protocol === "anthropic" ? "/messages" : "/chat/completions";
   return {
     provider: model.id,
@@ -115,8 +127,7 @@ export function specsFromModels(models: CraftModelConfig[]): ModelProviderSpec[]
 
 /** Public, secret-free view of a model config. */
 export function publicModel(model: CraftModelConfig, env: NodeJS.ProcessEnv = process.env): JsonObject {
-  const value = env[model.apiKeyEnv];
-  const configured = typeof value === "string" && value.length > 0;
+  const { configured } = credentialStatus(specFromConfig(model), env);
   return { id: model.id, name: model.name, protocol: model.protocol,
     baseUrl: model.baseUrl, model: model.model, apiKeyEnv: model.apiKeyEnv,
     ...(model.pricing === undefined ? {} : { pricing: model.pricing as unknown as JsonObject }),
@@ -136,7 +147,14 @@ function responseError(status: number, body: string): Error {
   return new Error(`Model request failed with HTTP ${status}${detail ? `: ${detail}` : ""}`);
 }
 
-class ModelResponseTooLarge extends Error {}
+/** A failed turn can carry a usage receipt, never a partial answer or tool arguments. */
+export class IncompleteModelResponse extends Error {
+  readonly usage: ChatResult['usage'];
+  constructor(message: string, usage: ChatResult['usage']) {
+    super(message);
+    this.usage = usage;
+  }
+}
 
 async function readModelResponse(response: Response, maxBytes: number): Promise<string> {
   if (!response.body) return "";
@@ -151,7 +169,7 @@ async function readModelResponse(response: Response, maxBytes: number): Promise<
       size += chunk.value.byteLength;
       if (size > maxBytes) {
         void reader.cancel().catch(() => {});
-        throw new ModelResponseTooLarge(`Model response exceeded ${maxBytes} bytes`);
+        throw new Error(`Model response exceeded ${maxBytes} bytes`);
       }
       text += decoder.decode(chunk.value, { stream: true });
     }
@@ -181,7 +199,7 @@ export function createFetchTransport(options: FetchTransportOptions = {}): Model
       const outbound = sanitizeModelEgressRequest(spec, request);
       // A loopback gateway may keep its sentinel in local settings; the
       // environment still wins so an operator can override it.
-      const key = env[spec.api_key_env]?.trim() || spec.local_api_key?.trim();
+      const key = apiKey(spec, env);
       if (!key) throw new Error(`Model ${spec.provider} is not configured; set ${spec.api_key_env} before running Craft.`);
       const headers: Record<string, string> = { "content-type": "application/json" };
       if (spec.protocol === "anthropic") {
@@ -197,25 +215,37 @@ export function createFetchTransport(options: FetchTransportOptions = {}): Model
         const timer = setTimeout(() => controller.abort(), timeoutMs);
         let retryable = true;
         try {
-          const response = await fetchImpl(outbound.url, { method: "POST", headers, body: JSON.stringify(outbound.body), signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal });
+          const response = await fetchImpl(outbound.url, { method: "POST", redirect: "error", headers, body: JSON.stringify(outbound.body), signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal });
+          // Once headers arrive a broken body is an unknown result, even if JSON parsing never starts.
+          retryable = false;
           const body = await readModelResponse(response, maxResponseBytes);
           signal?.throwIfAborted();
           if (response.ok) {
-            let parsed: unknown;
+            let parsed: { stop_reason?: string; choices?: { finish_reason?: string }[] };
             try { parsed = JSON.parse(body); } catch { throw new Error("Model response was not valid JSON"); }
-            return parseChatResponse(spec, parsed);
+            const result = parseChatResponse(spec, parsed);
+            const raw = (parsed as {usage?: JsonObject}).usage;
+            const fields = spec.protocol === 'anthropic' ? ['input_tokens', 'output_tokens'] : ['prompt_tokens', 'completion_tokens'];
+            if (result.usage && !fields.every(k => Number.isSafeInteger(raw![k]) && Number(raw![k]) >= 0)) result.usage = null;
+            const reason = spec.protocol === 'anthropic' ? parsed.stop_reason : parsed.choices?.[0]?.finish_reason;
+            if (reason !== undefined && !['stop', 'end_turn', 'stop_sequence', 'tool_calls', 'tool_use'].includes(reason)) throw new IncompleteModelResponse('Model did not finish the response', result.usage);
+            if ((reason === 'tool_calls' || reason === 'tool_use') && !result.tool_calls?.length) throw new IncompleteModelResponse('Incomplete model tool call', result.usage);
+            return result;
           }
           lastError = responseError(response.status, body);
-          retryable = [408, 429, 500, 502, 503, 504].includes(response.status);
-          if (!retryable || attempt === maxAttempts) throw lastError;
-          const retryAfter = Number(response.headers.get("retry-after") ?? "0");
-          await delay(Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter * 1_000, 10_000) : attempt * 250, undefined, { signal });
+          if (![408, 429, 500, 502, 503, 504].includes(response.status) || attempt === maxAttempts) throw lastError;
+          const retryAfter = response.headers.get("retry-after")?.trim() ?? "";
+          const waitMs = /^\d+(?:\.\d+)?$/u.test(retryAfter) ? Number(retryAfter) * 1_000 : Date.parse(retryAfter) - Date.now();
+          // Never shorten a server's minimum wait to fit our automatic retry budget.
+          if (waitMs > 10_000) throw lastError;
+          await delay(waitMs > 0 ? Math.ceil(waitMs) : attempt * 250, undefined, { signal });
         } catch (error) {
           signal?.throwIfAborted();
-          if (error instanceof ModelResponseTooLarge) throw error;
+          if (controller.signal.aborted) throw new Error(`Model request timed out after ${timeoutMs}ms`);
           lastError = error instanceof Error ? error : new Error(String(error));
-          if (!retryable || attempt === maxAttempts) throw lastError;
-          if (lastError.name === "AbortError") lastError = new Error(`Model request timed out after ${timeoutMs}ms`);
+          // A lost connection can follow a completed POST. Only retry known pre-connect failures.
+          const code = (lastError.cause as NodeJS.ErrnoException | undefined)?.code;
+          if (!retryable || attempt === maxAttempts || !["ECONNREFUSED", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT"].includes(code ?? "")) throw lastError;
           await delay(attempt * 250, undefined, { signal });
         } finally {
           clearTimeout(timer);

@@ -14,7 +14,8 @@ export function rebaseImportedHistory(staging:string, finalRoot:string):{changed
   return rebaseOwnedHistory(root,target);
 }
 /** Restore seam for independently owned catalogs; callers supply the original logical root when no import metadata exists. */
-export function rebaseOwnedHistory(staging:string,finalRoot:string,previousRoot?:string):{changed:number;revalidation_required:Ref[]} {
+export function rebaseOwnedHistory(staging:string,finalRoot:string,previousRoot?:string,
+  restoreCheckpoint?:(snapshot:string,id:string,payload:Record<string,unknown>)=>string):{changed:number;revalidation_required:Ref[]} {
   const root=resolve(staging),target=resolve(finalRoot);
   const changed:Ref[]=[];const seen=new Set<string>();let changedCount=0;
   const revalidate=(ref:Ref)=>{const key=JSON.stringify(ref);if(!seen.has(key)){seen.add(key);changed.push(ref);}};
@@ -54,12 +55,15 @@ export function rebaseOwnedHistory(staging:string,finalRoot:string,previousRoot?
         };
         for(const collection of ["records","events"] as const){
           if(!database.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(collection))continue;
+          const first = collection === 'records'
+            ? database.prepare('SELECT kind,id,version,payload_json,created_at,updated_at FROM records ORDER BY kind,id,version LIMIT 64')
+            : database.prepare("SELECT 'event:'||event_type AS kind,stream AS id,sequence AS version,payload_json,created_at,created_at AS updated_at FROM events ORDER BY stream,sequence LIMIT 64");
+          const next = collection === 'records'
+            ? database.prepare('SELECT kind,id,version,payload_json,created_at,updated_at FROM records WHERE (kind,id,version) > (?,?,?) ORDER BY kind,id,version LIMIT 64')
+            : database.prepare("SELECT 'event:'||event_type AS kind,stream AS id,sequence AS version,payload_json,created_at,created_at AS updated_at FROM events WHERE (stream,sequence) > (?,?) ORDER BY stream,sequence LIMIT 64");
           let cursor:Array<string|number>|undefined;
           while(true){
-            const keys=collection === "records" ? "kind,id,version" : "stream,sequence";
-            const fields=collection === "records" ? "kind,id,version,payload_json,created_at,updated_at" : "'event:'||event_type AS kind,stream AS id,sequence AS version,payload_json,created_at,created_at AS updated_at";
-            const clause=cursor ? ` WHERE (${keys}) > (${cursor.map(()=>"?").join(",")})` : "";
-            const rows=database.prepare(`SELECT ${fields} FROM ${collection}${clause} ORDER BY ${keys} LIMIT 64`).all(...(cursor ?? [])) as Array<{kind:string;id:string;version:number;payload_json:string;created_at:string;updated_at:string}>;
+            const rows = (cursor ? next.all(...cursor) : first.all()) as Array<Pending['row'] & {payload_json:string}>;
             if(!rows.length)break;
             for(const row of rows){
               let modified=false,external=false;
@@ -74,7 +78,15 @@ export function rebaseOwnedHistory(staging:string,finalRoot:string,previousRoot?
                 return value;
               };
               const payload=visit(files.payload(row.kind,row.id,row.version,JSON.parse(row.payload_json))) as Record<string,unknown>;
-              if(row.kind === "workspace_checkpoint" && typeof payload.snapshot_root === "string" && payload.snapshot_root.startsWith(join(previous,"projects")+sep) && relative(previous,payload.snapshot_root).split(sep).slice(2,4).join("/") === "codebase/snapshots" && previous !== target){payload.snapshot_root=join(target,relative(previous,payload.snapshot_root));modified=true;}
+              if (row.kind === 'workspace_checkpoint' && typeof payload.snapshot_root === 'string') {
+                const path = relative(previous, payload.snapshot_root);
+                if (restoreCheckpoint) {
+                  payload.snapshot_root = join(target, restoreCheckpoint(payload.snapshot_root,row.id,payload));
+                  modified = true;
+                } else if (payload.snapshot_root.startsWith(join(previous, 'projects') + sep) && path.split(sep).slice(2,4).join('/') === 'codebase/snapshots' && previous !== target) {
+                  payload.snapshot_root = join(target, path); modified = true;
+                }
+              }
               if(owner === "eval" && row.kind === "workbench_evaluation")for(const key of ["report_root","run_directory"]){
                 const value=payload[key];
                 if(typeof value === "string" && value.startsWith(join(previous,"evaluations")+sep) && previous !== target){payload[key]=join(target,relative(previous,value));modified=true;}

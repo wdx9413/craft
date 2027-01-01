@@ -293,6 +293,13 @@ test("real Codebase model binds unscoped workspace/checkpoint/index and queries 
   }
   await importOwnerHistory(archive,manifest,target);
   const targetRuntime=await openMcpRuntime("component-codebase",{CRAFT_DATA_DIR:target,CRAFT_STORAGE_OWNER:"codebase",CRAFT_CONTINUOUS_LEARNING:"0"});targetRuntime.close();
+  // A project-sharded graph is not a valid owner index. Rebuild from the imported checkpoint, not the working copy.
+  assert.throws(()=>call(target,'codebase','craft_codebase_symbol_find',{index_id:indexed.index_id,workspace_id:indexed.workspace_id,query:'sample'}),/must be rebuilt/u);
+  const rebuilt=call(target,'codebase','craft_codebase_index_build',{workspace_id:indexed.workspace_id,checkpoint_id:indexed.checkpoint_id});
+  assert.equal(rebuilt.index.status,'ready');
+  assert.equal(rebuilt.index.checkpoint_id,indexed.checkpoint_id);
+  assert.notEqual(rebuilt.index.id,indexed.index_id);
+  indexed.index_id=rebuilt.index.id;
   const found=call(target,"codebase","craft_codebase_symbol_find",{index_id:indexed.index_id,workspace_id:indexed.workspace_id,query:"sample"});
   assert(JSON.stringify(found).includes("sample"));
   const symbol=found.symbols.find((item:any)=>item.name === "sample");assert(symbol);
@@ -320,11 +327,12 @@ test("10001 native Trace versions import into eleven cold chunks and read throug
 
 test("historical checkpoint paths share content-addressed inodes without losing exact paths",async()=>{
  const {writeFileSync,lstatSync,realpathSync,linkSync}=await import("node:fs");
- const {ensureProjectStorageDirectory}=await import("craft-common-store-local/paths");
+ const {ensureProjectStorageDirectory,projectStorageIdentity}=await import("craft-common-store-local/paths");
  const temp=mkdtempSync(join(tmpdir(),"craft-snapshot-hardlinks-")),paths=craftPaths(join(temp,"source")),repository=join(temp,"repository"),archive=join(temp,"archive"),target=join(temp,"target");
  mkdirSync(repository);mkdirSync(dirname(paths.databaseFile),{recursive:true});const db=new DatabaseSync(paths.databaseFile);db.exec("CREATE TABLE records(kind TEXT,id TEXT,version INTEGER,payload_json TEXT,created_at TEXT,updated_at TEXT,PRIMARY KEY(kind,id,version))");
  try{
-  const body=Buffer.from("export const fixed = 1;\n"),digest=(await import("node:crypto")).createHash("sha256").update(body).digest("hex"),project=ensureProjectStorageDirectory(paths,repository);
+  // Archive the historical central layout. Importing back into an existing live project must not replace its files with links.
+  const body=Buffer.from("export const fixed = 1;\n"),digest=(await import("node:crypto")).createHash("sha256").update(body).digest("hex"),project=join(paths.root,'projects',projectStorageIdentity(repository).directory_name);
   const insert=db.prepare("INSERT INTO records VALUES(?,?,?,?,?,?)");insert.run("workspace","workspace_fixture",1,JSON.stringify({root_path:realpathSync(repository),canonical_root_path:realpathSync(repository),state_revision:1,snapshot_storage:"project_codebase",latest_checkpoint_id:"cp_b",include_paths:["*"]}),"created","updated");
   for(const id of ["cp_a","cp_b"]){const root=join(project,"codebase","snapshots","workspace_fixture",id);mkdirSync(root,{recursive:true});writeFileSync(join(root,"fixed.ts"),body);const entries=[{path:"fixed.ts",digest,size_bytes:body.length}];if(id==="cp_a")for(let n=0;n<1000;n++){const path=`fixed_${n}.ts`;linkSync(join(root,"fixed.ts"),join(root,path));entries.push({path,digest,size_bytes:body.length});}insert.run("workspace_checkpoint",id,1,JSON.stringify({workspace_id:"workspace_fixture",state_revision:1,snapshot_root:root,entries}),"created","updated");}
   const progress:Array<{phase:string;items:number}>=[];const manifest=await archiveOwnerHistory(paths,archive,{onProgress:item=>progress.push(item)});assert(progress.some(item=>item.phase==="snapshot_capture" && item.items===1000));await importOwnerHistory(archive,manifest,target);
@@ -356,13 +364,22 @@ test("rebase handles large cold batches and owned event references while rejecti
  initializeOwnedCatalog(root,"knowledge");const paths={...craftPaths(root),databaseFile:ownedCatalogFile(root,"knowledge"),databaseDir:join(root,"knowledge")};
  const store=await new CraftStore(paths).open({fileRecords:true,ownerRecords:true});
  const ref=new MarkdownContentStore(paths).writeSync({kind:"knowledge",record_id:"body",version:1,scope:"global",status:"published",sensitivity:"internal",source_id:"fixture",title:"Synthetic",body:"Synthetic rebase body"});
- store.appendEvent("audit:fixture","synthetic",{content_ref:ref});store.traceShards.importLegacy("fixture",[],[{stream:"trace:fixture",sequence:1,event_type:"synthetic",payload_json:JSON.stringify({content_ref:ref}),created_at:"created"}]);store.close();
+ for(let i=0;i<65;i++)store.appendEvent("audit:fixture","synthetic",{content_ref:ref});
+ store.appendEvent("audit:next","synthetic",{content_ref:ref});
+ store.traceShards.importLegacy("fixture",[],[{stream:"trace:fixture",sequence:1,event_type:"synthetic",payload_json:JSON.stringify({content_ref:ref}),created_at:"created"}]);store.close();
  try{
   const database=new DatabaseSync(paths.databaseFile);database.exec("BEGIN");const insert=database.prepare("INSERT INTO records VALUES(?,?,?,?,?,?)");
   for(let n=0;n<1004;n++)insert.run("knowledge_claim",`fixture_${String(n).padStart(4,"0")}`,1,JSON.stringify({scope:"global",content_ref:ref,...(n<3?{binary_fixture:"x".repeat(4*1024*1024)}:{})}),"created","updated");database.exec("COMMIT");database.close();
-  assert.equal(rebaseOwnedHistory(root,next).changed,1006);assert.equal(rebaseOwnedHistory(root,root).changed,1006);
+  const count=1004+65+1+1; // records, a stream spanning two pages, the next stream, the trace shard
+  assert.equal(rebaseOwnedHistory(root,next).changed,count);assert.equal(rebaseOwnedHistory(root,root).changed,count);
   const referencePath=(value:unknown)=>{assert(value && typeof value==="object" && "content_ref" in value);const reference=value.content_ref;assert(reference && typeof reference==="object" && "path" in reference);return reference.path;};
-  const reopened=await new CraftStore(paths).open({fileRecords:true,ownerRecords:true});try{assert.equal(referencePath(reopened.events("audit:fixture")[0]!.payload),ref.path);assert.equal(referencePath(reopened.events("trace:fixture")[0]!.payload),ref.path);assert.equal(referencePath(reopened.get("knowledge_claim","fixture_1003")),ref.path);}finally{reopened.close();}
+  const reopened=await new CraftStore(paths).open({fileRecords:true,ownerRecords:true});
+  try{
+    const events=reopened.events('audit:fixture');assert.equal(events.length,65);
+    for(const event of [...events,...reopened.events('audit:next')])assert.equal(referencePath(event.payload),ref.path);
+    assert.equal(referencePath(reopened.events('trace:fixture')[0]!.payload),ref.path);
+    assert.equal(referencePath(reopened.get('knowledge_claim','fixture_1003')),ref.path);
+  }finally{reopened.close();}
   const directory=join(root,"knowledge","codebase","legacy-graph-v1");mkdirSync(dirname(directory),{recursive:true});symlinkSync(join(root,"knowledge"),directory);assert.throws(()=>rebaseOwnedHistory(root,next),/shard directory is unsafe/u);unlinkSync(directory);
   mkdirSync(directory);symlinkSync(paths.databaseFile,join(directory,"ff.db"));assert.throws(()=>rebaseOwnedHistory(root,next),/catalog is unsafe/u);
  }finally{rmSync(temp,{recursive:true,force:true});}
